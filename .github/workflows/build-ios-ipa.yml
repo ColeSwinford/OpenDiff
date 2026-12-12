@@ -63,4 +63,5 @@ jobs:
         with:
           name: OpenDiff-unsigned.ipa
           path: OpenDiff-unsigned.ipa
+          retention-days: 5
           if-no-files-found: error
