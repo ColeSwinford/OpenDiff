@@ -476,6 +476,7 @@ private struct ServiceRecordEditorSheet: View {
                             : "Category (e.g., Maintenance, Inspection)",
                         text: $category
                     )
+                    .submitLabel(.done)
                     .focused($focusedField, equals: .category)
 
                     TextField("Notes", text: $notes, axis: .vertical)
@@ -483,6 +484,7 @@ private struct ServiceRecordEditorSheet: View {
                         .focused($focusedField, equals: .notes)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(navigationTitleText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -497,13 +499,6 @@ private struct ServiceRecordEditorSheet: View {
                     Button("Save") { save() }
                         .disabled(isSaving)
                 }
-                ToolbarItem(placement: .keyboard) {
-                    KeyboardDoneToolbarContent {
-                        focusedField = nil
-                        dismissKeyboard()
-                    }
-                }
-                .openDiffHideSharedKeyboardBackground()
             }
         }
     }
@@ -619,6 +614,7 @@ private struct EditOdometerEntrySheet: View {
                         .focused($isNotesFocused)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Edit Odometer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -634,14 +630,6 @@ private struct EditOdometerEntrySheet: View {
                     Button("Save") { save() }
                         .disabled(isSaving)
                 }
-                ToolbarItem(placement: .keyboard) {
-                    KeyboardDoneToolbarContent {
-                        isOdometerFocused = false
-                        isNotesFocused = false
-                        dismissKeyboard()
-                    }
-                }
-                .openDiffHideSharedKeyboardBackground()
             }
         }
     }

@@ -425,6 +425,7 @@ private struct AddFuelEntrySheet: View {
                         .focused($isNotesFocused)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(existingEntry == nil ? "Log Fuel" : "Edit Fuel")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -439,13 +440,6 @@ private struct AddFuelEntrySheet: View {
                     Button("Save") { save() }
                         .disabled(isSaving)
                 }
-                ToolbarItem(placement: .keyboard) {
-                    KeyboardDoneToolbarContent {
-                        isNotesFocused = false
-                        dismissKeyboard()
-                    }
-                }
-                .openDiffHideSharedKeyboardBackground()
             }
             .fullScreenCover(isPresented: $isShowingScanner) {
                 ReceiptScannerSheet { draft in

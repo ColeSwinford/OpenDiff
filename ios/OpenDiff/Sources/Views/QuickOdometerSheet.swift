@@ -113,9 +113,11 @@ struct QuickOdometerSheet: View {
                     IsoDatePickerRow(title: "Date", isoDate: $date)
 
                     TextField("Note (Optional)", text: $notes)
+                        .submitLabel(.done)
                         .focused($isNotesFocused)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Update Odometer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -133,14 +135,6 @@ struct QuickOdometerSheet: View {
                     }
                     .disabled(parsedPositiveOdometer == nil || isSaving)
                 }
-                ToolbarItem(placement: .keyboard) {
-                    KeyboardDoneToolbarContent {
-                        isOdometerFocused = false
-                        isNotesFocused = false
-                        dismissKeyboard()
-                    }
-                }
-                .openDiffHideSharedKeyboardBackground()
             }
             .onAppear {
                 if !didRequestInitialFocus {

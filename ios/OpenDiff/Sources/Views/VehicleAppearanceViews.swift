@@ -502,6 +502,7 @@ struct VehicleAppearancePicker<FocusValue: Hashable>: View {
     private var emojiTextField: some View {
         let field = TextField("🚗", text: $emojiInput)
             .multilineTextAlignment(.center)
+            .submitLabel(.done)
             .onChange(of: emojiInput) { _, newValue in
                 let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let firstCluster = trimmed.first {

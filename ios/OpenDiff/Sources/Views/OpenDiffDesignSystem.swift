@@ -35,66 +35,6 @@ func dismissKeyboard() {
     )
 }
 
-struct OpenDiffHideSharedToolbarBackground<Content: ToolbarContent>: ToolbarContent {
-    let content: Content
-
-    @ToolbarContentBuilder
-    var body: some ToolbarContent {
-        if #available(iOS 26.0, *) {
-            content.sharedBackgroundVisibility(.hidden)
-        } else {
-            content
-        }
-    }
-}
-
-extension ToolbarContent {
-    func openDiffHideSharedKeyboardBackground() -> some ToolbarContent {
-        OpenDiffHideSharedToolbarBackground(content: self)
-    }
-}
-
-struct KeyboardDoneButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        if #available(iOS 26.0, *) {
-            Button("Done", systemImage: "checkmark", action: action)
-                .labelStyle(.iconOnly)
-                .font(.body.weight(.semibold))
-                .buttonStyle(.glassProminent)
-                .tint(.blue)
-                .buttonBorderShape(.circle)
-        } else {
-            Button("Done", action: action)
-                .fontWeight(.semibold)
-        }
-    }
-}
-
-struct KeyboardDoneToolbarContent: View {
-    let action: () -> Void
-
-    var body: some View {
-        if #available(iOS 26.0, *) {
-            Color.clear
-                .frame(height: 52)
-                .overlay {
-                    HStack {
-                        Spacer()
-                        KeyboardDoneButton(action: action)
-                            .padding(.bottom, 8)
-                    }
-                }
-        } else {
-            HStack {
-                Spacer()
-                KeyboardDoneButton(action: action)
-            }
-        }
-    }
-}
-
 enum StatusPillStyle {
     /// Crisp, high-contrast badge for table/list log rows.
     case inline

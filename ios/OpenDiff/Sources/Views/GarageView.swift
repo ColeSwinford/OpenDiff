@@ -686,10 +686,12 @@ private struct VehicleEditorSheet: View {
 
                     TextField("Make (e.g., Subaru, Honda)", text: $make)
                         .textInputAutocapitalization(.words)
+                        .submitLabel(.done)
                         .focused($focusedField, equals: .make)
 
                     TextField("Model (e.g., Outback, HRX217)", text: $model)
                         .textInputAutocapitalization(.words)
+                        .submitLabel(.done)
                         .focused($focusedField, equals: .model)
                 }
 
@@ -697,11 +699,13 @@ private struct VehicleEditorSheet: View {
                     TextField("VIN / Serial Number", text: $vin)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
+                        .submitLabel(.done)
                         .focused($focusedField, equals: .vin)
 
                     TextField("License Plate", text: $licensePlate)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
+                        .submitLabel(.done)
                         .focused($focusedField, equals: .licensePlate)
 
                     TextField("Notes", text: $notes, axis: .vertical)
@@ -709,6 +713,7 @@ private struct VehicleEditorSheet: View {
                         .focused($focusedField, equals: .notes)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Edit Vehicle")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -723,13 +728,6 @@ private struct VehicleEditorSheet: View {
                     Button("Save") { save() }
                         .disabled(isSaving)
                 }
-                ToolbarItem(placement: .keyboard) {
-                    KeyboardDoneToolbarContent {
-                        focusedField = nil
-                        dismissKeyboard()
-                    }
-                }
-                .openDiffHideSharedKeyboardBackground()
             }
         }
     }

@@ -154,10 +154,12 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
 
                 TextField("Make (e.g., Subaru, Honda)", text: $make)
                     .textInputAutocapitalization(.words)
+                    .submitLabel(.done)
                     .focused($focusedField, equals: .make)
 
                 TextField("Model (e.g., Outback, HRX217)", text: $model)
                     .textInputAutocapitalization(.words)
+                    .submitLabel(.done)
                     .focused($focusedField, equals: .model)
 
                 NumericTextField(
@@ -173,11 +175,13 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
                 TextField("VIN / Serial Number", text: $vin)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
                     .focused($focusedField, equals: .vin)
 
                 TextField("License Plate", text: $licensePlate)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
                     .focused($focusedField, equals: .licensePlate)
 
                 TextField("Notes", text: $notes, axis: .vertical)
@@ -254,6 +258,7 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
                 prepareValidatedInput()
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Add Vehicle")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -278,12 +283,6 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
                     .disabled(isSaving)
                 }
             }
-            ToolbarItem(placement: .keyboard) {
-                KeyboardDoneToolbarContent {
-                    clearAllFocus()
-                }
-            }
-            .openDiffHideSharedKeyboardBackground()
         }
         .sheet(item: $editingDraft) { draft in
             BaselineMaintenanceDraftEditorSheet(
@@ -552,6 +551,7 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
 
                 Section("Schedule") {
                     TextField("Title (e.g., Engine Oil & Filter)", text: $title)
+                        .submitLabel(.done)
                         .focused($focusedField, equals: .title)
 
                     TextField("Description", text: $description, axis: .vertical)
@@ -612,6 +612,7 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
                     Text("Notification permission will be requested when you save the vehicle if reminders are enabled.")
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Edit Schedule")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -626,12 +627,6 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
                         save()
                     }
                 }
-                ToolbarItem(placement: .keyboard) {
-                    KeyboardDoneToolbarContent {
-                        clearAllFocus()
-                    }
-                }
-                .openDiffHideSharedKeyboardBackground()
             }
         }
     }

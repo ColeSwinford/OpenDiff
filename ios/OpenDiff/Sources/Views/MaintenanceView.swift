@@ -454,6 +454,7 @@ private struct CompleteMaintenanceSheet: View {
                     Text("Saving logs a service record under Logs → Service History and resets this rule's next due interval.")
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Complete Maintenance")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -467,12 +468,6 @@ private struct CompleteMaintenanceSheet: View {
                     Button("Save") { save() }
                         .disabled(isSaving)
                 }
-                ToolbarItem(placement: .keyboard) {
-                    KeyboardDoneToolbarContent {
-                        clearFocus()
-                    }
-                }
-                .openDiffHideSharedKeyboardBackground()
             }
         }
     }
@@ -668,6 +663,7 @@ private struct MaintenanceRuleEditorSheet: View {
                 Text("Sends calendar alerts 14 days before date-based due dates and immediate alerts when mileage crosses into Due Soon or Overdue.")
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(existingRule == nil ? "Add Maintenance Rule" : "Edit Maintenance Rule")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -697,13 +693,6 @@ private struct MaintenanceRuleEditorSheet: View {
                 Button("Save") { save() }
                     .disabled(isSaving)
             }
-            ToolbarItem(placement: .keyboard) {
-                KeyboardDoneToolbarContent {
-                    focusedField = nil
-                    dismissKeyboard()
-                }
-            }
-            .openDiffHideSharedKeyboardBackground()
         }
     }
 

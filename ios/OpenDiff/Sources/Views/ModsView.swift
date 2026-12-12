@@ -384,8 +384,10 @@ private struct ModificationEditorSheet: View {
                         .lineLimit(1...)
                         .focused($focusedField, equals: .partName)
                     TextField("Brand / Manufacturer (Optional)", text: $brand)
+                        .submitLabel(.done)
                         .focused($focusedField, equals: .brand)
                     TextField("Category (e.g., Suspension)", text: $category)
+                        .submitLabel(.done)
                         .focused($focusedField, equals: .category)
 
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -463,6 +465,7 @@ private struct ModificationEditorSheet: View {
                         .focused($focusedField, equals: .notes)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(existingModification == nil ? "Add Modification" : "Edit Modification")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -477,13 +480,6 @@ private struct ModificationEditorSheet: View {
                     Button("Save") { save() }
                         .disabled(isSaving)
                 }
-                ToolbarItem(placement: .keyboard) {
-                    KeyboardDoneToolbarContent {
-                        focusedField = nil
-                        dismissKeyboard()
-                    }
-                }
-                .openDiffHideSharedKeyboardBackground()
             }
         }
     }
