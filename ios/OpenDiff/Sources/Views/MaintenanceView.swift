@@ -2,7 +2,7 @@ import OpenDiffKit
 import SwiftUI
 import UserNotifications
 
-private struct RuleSheetItem: Identifiable {
+private struct RuleSheetItem: Identifiable, Hashable {
     let rule: MaintenanceRule
     var id: Int64 { rule.id }
 }
@@ -19,7 +19,6 @@ struct MaintenanceView: View {
     @State private var isShowingAddRule = false
     @State private var isShowingQuickOdometer = false
     @State private var completingRule: RuleEvaluationSheetItem?
-    @State private var pendingEditAfterComplete: RuleSheetItem?
     @State private var editingRule: RuleSheetItem?
 
     var body: some View {
@@ -166,23 +165,13 @@ struct MaintenanceView: View {
                     MaintenanceRuleEditorSheet(vehicleId: vehicleId, existingRule: nil)
                 }
             }
-            .sheet(
-                item: $completingRule,
-                onDismiss: {
-                    if let pending = pendingEditAfterComplete {
-                        pendingEditAfterComplete = nil
-                        editingRule = pending
-                    }
-                }
-            ) { item in
+            .sheet(item: $completingRule) { item in
                 CompleteMaintenanceSheet(
                     evaluation: item.evaluation,
                     initialOdometer: store.currentOdometer
-                ) { rule in
-                    pendingEditAfterComplete = RuleSheetItem(rule: rule)
-                }
+                )
             }
-            .sheet(item: $editingRule) { item in
+            .navigationDestination(item: $editingRule) { item in
                 MaintenanceRuleEditorSheet(vehicleId: item.rule.vehicleId, existingRule: item.rule)
             }
         }
@@ -332,7 +321,6 @@ private struct CompleteMaintenanceSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let evaluation: MaintenanceEvaluation
-    let onEditSchedule: (MaintenanceRule) -> Void
 
     @State private var date: String
     @State private var odometerText: String
@@ -345,13 +333,15 @@ private struct CompleteMaintenanceSheet: View {
 
     init(
         evaluation: MaintenanceEvaluation,
-        initialOdometer: Int64?,
-        onEditSchedule: @escaping (MaintenanceRule) -> Void
+        initialOdometer: Int64?
     ) {
         self.evaluation = evaluation
-        self.onEditSchedule = onEditSchedule
         _date = State(initialValue: todayIsoDate())
         _odometerText = State(initialValue: initialOdometer.map(String.init) ?? "")
+    }
+
+    private var liveEvaluation: MaintenanceEvaluation {
+        store.maintenanceEvaluations.first { $0.rule.id == evaluation.rule.id } ?? evaluation
     }
 
     var body: some View {
@@ -366,18 +356,19 @@ private struct CompleteMaintenanceSheet: View {
                 }
 
                 Section("Schedule") {
+                    let current = liveEvaluation
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
-                            Text(evaluation.rule.name)
+                            Text(current.rule.name)
                                 .font(.headline)
                                 .lineLimit(1)
                             Spacer()
-                            DueStatusBadge(status: evaluation.status)
+                            DueStatusBadge(status: current.status)
                         }
 
-                        if evaluation.odometerRemaining != nil || evaluation.daysRemaining != nil {
+                        if current.odometerRemaining != nil || current.daysRemaining != nil {
                             HStack(spacing: 14) {
-                                if let odomRemaining = evaluation.odometerRemaining {
+                                if let odomRemaining = current.odometerRemaining {
                                     Text(
                                         odomRemaining <= 0
                                             ? "Overdue by \(Formatting.odometerMagnitude(odomRemaining))"
@@ -387,7 +378,7 @@ private struct CompleteMaintenanceSheet: View {
                                     .lineLimit(1)
                                     .openDiffNumeric()
                                 }
-                                if let daysRemaining = evaluation.daysRemaining {
+                                if let daysRemaining = current.daysRemaining {
                                     Text(
                                         daysRemaining <= 0
                                             ? "Overdue by \(daysRemaining == Int64.min ? "\(Int64.max)" : "\(abs(daysRemaining))")d"
@@ -401,14 +392,14 @@ private struct CompleteMaintenanceSheet: View {
                             .font(.subheadline)
                         }
 
-                        if evaluation.dueOdometer != nil || evaluation.dueDate != nil {
+                        if current.dueOdometer != nil || current.dueDate != nil {
                             HStack(spacing: 12) {
-                                if let dueOdometer = evaluation.dueOdometer {
+                                if let dueOdometer = current.dueOdometer {
                                     Text("Target \(Formatting.odometer(dueOdometer))")
                                         .lineLimit(1)
                                         .openDiffNumeric()
                                 }
-                                if let dueDate = evaluation.dueDate {
+                                if let dueDate = current.dueDate {
                                     Text("Due \(dueDate)")
                                         .lineLimit(1)
                                         .openDiffNumeric()
@@ -451,12 +442,13 @@ private struct CompleteMaintenanceSheet: View {
                 }
 
                 Section {
-                    Button {
-                        clearFocus()
-                        dismiss()
-                        onEditSchedule(evaluation.rule)
+                    NavigationLink {
+                        MaintenanceRuleEditorSheet(
+                            vehicleId: liveEvaluation.rule.vehicleId,
+                            existingRule: liveEvaluation.rule
+                        )
                     } label: {
-                        Label("Edit Rule Schedule…", systemImage: "slider.horizontal.3")
+                        Label("Edit Rule Schedule", systemImage: "slider.horizontal.3")
                     }
                 } footer: {
                     Text("Saving logs a service record under Logs → Service History and resets this rule's next due interval.")
@@ -507,7 +499,7 @@ private struct CompleteMaintenanceSheet: View {
             return
         }
 
-        let rule = evaluation.rule
+        let rule = liveEvaluation.rule
         let trimmedDate = date.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedNotes = trimmedNotes.isEmpty ? nil : trimmedNotes
@@ -573,113 +565,126 @@ private struct MaintenanceRuleEditorSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if let inlineError {
-                    Section {
-                        Text(inlineError)
-                            .foregroundStyle(.red)
-                            .font(.subheadline)
-                    }
-                }
+        if existingRule == nil {
+            NavigationStack {
+                editorForm
+            }
+        } else {
+            editorForm
+        }
+    }
 
-                Section("Rule") {
-                    TextField("Name (e.g., Oil Change)", text: $name, axis: .vertical)
-                        .lineLimit(1...)
-                        .focused($focusedField, equals: .name)
-                    TextField("Notes", text: $notes, axis: .vertical)
-                        .lineLimit(2...)
-                        .focused($focusedField, equals: .notes)
-                }
-
-                Section("Intervals (At Least One)") {
-                    LabeledContent("Mileage Interval (mi)") {
-                        NumericTextField(
-                            placeholder: "e.g., 5,000",
-                            text: $intervalOdometerText,
-                            keyboardType: .numberPad,
-                            textAlignment: .right
-                        )
-                        .openDiffNumeric()
-                    }
-
-                    LabeledContent("Time Interval (days)") {
-                        NumericTextField(
-                            placeholder: "e.g., 180",
-                            text: $intervalDaysText,
-                            keyboardType: .numberPad,
-                            textAlignment: .right
-                        )
-                        .openDiffNumeric()
-                    }
-                }
-
-                Section("Last Completed Baseline") {
-                    OptionalIsoDatePickerRow(
-                        toggleTitle: "Set Last Completed Date",
-                        dateTitle: "Last Date",
-                        hasDate: $hasLastCompletedDate,
-                        isoDate: $lastCompletedDate
-                    )
-
-                    LabeledContent("Last Completed Odometer (mi)") {
-                        NumericTextField(
-                            placeholder: "Optional",
-                            text: $lastCompletedOdometerText,
-                            keyboardType: .numberPad,
-                            textAlignment: .right
-                        )
-                        .openDiffNumeric()
-                    }
-                }
-
+    private var editorForm: some View {
+        Form {
+            if let inlineError {
                 Section {
-                    Toggle("Notifications", isOn: $notificationsEnabled)
-                        .onChange(of: notificationsEnabled) { _, isEnabled in
-                            OpenDiffHaptics.selection()
-                            guard isEnabled else { return }
-                            Task {
-                                notificationStatus = await MaintenanceNotificationScheduler.shared
-                                    .requestPermissionIfNeeded()
-                                await store.syncNotificationsAfterPermissionChange()
-                            }
-                        }
+                    Text(inlineError)
+                        .foregroundStyle(.red)
+                        .font(.subheadline)
+                }
+            }
 
-                    if notificationsEnabled && notificationStatus == .denied {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label(
-                                "Notifications are disabled in iOS Settings.",
-                                systemImage: "bell.slash.fill"
-                            )
-                            .font(.caption)
-                            .foregroundStyle(.orange)
+            Section("Rule") {
+                TextField("Name (e.g., Oil Change)", text: $name, axis: .vertical)
+                    .lineLimit(1...)
+                    .focused($focusedField, equals: .name)
+                TextField("Notes", text: $notes, axis: .vertical)
+                    .lineLimit(2...)
+                    .focused($focusedField, equals: .notes)
+            }
 
-                            Button("Open Settings") {
-                                MaintenanceNotificationScheduler.shared.openSystemNotificationSettings()
-                            }
-                            .font(.caption.weight(.semibold))
+            Section("Intervals (At Least One)") {
+                LabeledContent("Mileage Interval (mi)") {
+                    NumericTextField(
+                        placeholder: "e.g., 5,000",
+                        text: $intervalOdometerText,
+                        keyboardType: .numberPad,
+                        textAlignment: .right
+                    )
+                    .openDiffNumeric()
+                }
+
+                LabeledContent("Time Interval (days)") {
+                    NumericTextField(
+                        placeholder: "e.g., 180",
+                        text: $intervalDaysText,
+                        keyboardType: .numberPad,
+                        textAlignment: .right
+                    )
+                    .openDiffNumeric()
+                }
+            }
+
+            Section("Last Completed Baseline") {
+                OptionalIsoDatePickerRow(
+                    toggleTitle: "Set Last Completed Date",
+                    dateTitle: "Last Date",
+                    hasDate: $hasLastCompletedDate,
+                    isoDate: $lastCompletedDate
+                )
+
+                LabeledContent("Last Completed Odometer (mi)") {
+                    NumericTextField(
+                        placeholder: "Optional",
+                        text: $lastCompletedOdometerText,
+                        keyboardType: .numberPad,
+                        textAlignment: .right
+                    )
+                    .openDiffNumeric()
+                }
+            }
+
+            Section {
+                Toggle("Notifications", isOn: $notificationsEnabled)
+                    .onChange(of: notificationsEnabled) { _, isEnabled in
+                        OpenDiffHaptics.selection()
+                        guard isEnabled else { return }
+                        Task {
+                            notificationStatus = await MaintenanceNotificationScheduler.shared
+                                .requestPermissionIfNeeded()
+                            await store.syncNotificationsAfterPermissionChange()
                         }
-                        .padding(.vertical, 2)
                     }
-                } header: {
-                    Text("Notifications")
-                } footer: {
-                    Text("Sends calendar alerts 14 days before date-based due dates and immediate alerts when mileage crosses into Due Soon or Overdue.")
+
+                if notificationsEnabled && notificationStatus == .denied {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(
+                            "Notifications are disabled in iOS Settings.",
+                            systemImage: "bell.slash.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+
+                        Button("Open Settings") {
+                            MaintenanceNotificationScheduler.shared.openSystemNotificationSettings()
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                    .padding(.vertical, 2)
                 }
+            } header: {
+                Text("Notifications")
+            } footer: {
+                Text("Sends calendar alerts 14 days before date-based due dates and immediate alerts when mileage crosses into Due Soon or Overdue.")
             }
-            .navigationTitle(existingRule == nil ? "Add Maintenance Rule" : "Edit Maintenance Rule")
-            .navigationBarTitleDisplayMode(.inline)
-            .task {
+        }
+        .navigationTitle(existingRule == nil ? "Add Maintenance Rule" : "Edit Maintenance Rule")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            dismissKeyboard()
+        }
+        .task {
+            notificationStatus = await MaintenanceNotificationScheduler.shared.authorizationStatus()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .active else { return }
+            Task {
                 notificationStatus = await MaintenanceNotificationScheduler.shared.authorizationStatus()
+                await store.syncNotificationsAfterPermissionChange()
             }
-            .onChange(of: scenePhase) { _, newPhase in
-                guard newPhase == .active else { return }
-                Task {
-                    notificationStatus = await MaintenanceNotificationScheduler.shared.authorizationStatus()
-                    await store.syncNotificationsAfterPermissionChange()
-                }
-            }
-            .toolbar {
+        }
+        .toolbar {
+            if existingRule == nil {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
                         focusedField = nil
@@ -687,18 +692,18 @@ private struct MaintenanceRuleEditorSheet: View {
                         dismiss()
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
-                        .disabled(isSaving)
-                }
-                ToolbarItem(placement: .keyboard) {
-                    KeyboardDoneToolbarContent {
-                        focusedField = nil
-                        dismissKeyboard()
-                    }
-                }
-                .openDiffHideSharedKeyboardBackground()
             }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") { save() }
+                    .disabled(isSaving)
+            }
+            ToolbarItem(placement: .keyboard) {
+                KeyboardDoneToolbarContent {
+                    focusedField = nil
+                    dismissKeyboard()
+                }
+            }
+            .openDiffHideSharedKeyboardBackground()
         }
     }
 

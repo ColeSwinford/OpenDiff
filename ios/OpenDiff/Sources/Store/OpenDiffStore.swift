@@ -88,12 +88,12 @@ struct BaselineMaintenanceDraft: Identifiable, Hashable {
                 id: "gear-diff-oil",
                 title: "Gear / Differential Oil",
                 description: "Differential and gear oil inspection/service",
-                isEnabled: true,
+                isEnabled: false,
                 intervalMiles: 30_000,
                 intervalDays: 1_095,
                 lastCompletedOdometer: nil,
                 lastCompletedDate: anchorDate,
-                notificationsEnabled: true
+                notificationsEnabled: false
             ),
         ]
     }

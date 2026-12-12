@@ -40,28 +40,6 @@ enum ScanFieldBadgeKind: String {
     }
 }
 
-struct AppleIntelligencePill: View {
-    var isBusy: Bool = false
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if isBusy {
-                ProgressView()
-                    .controlSize(.mini)
-            } else {
-                Image(systemName: "sparkles")
-                    .font(.caption2.weight(.semibold))
-            }
-            Text("Apple Intelligence")
-                .font(.caption2.weight(.semibold))
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .foregroundStyle(.indigo)
-        .openDiffGlass(in: Capsule(), tint: .indigo.opacity(0.18))
-    }
-}
-
 enum OcrCandidateRole: String, CaseIterable, Identifiable {
     case total = "Total"
     case gallons = "Gallons"
@@ -409,6 +387,10 @@ private final class StillCameraController: NSObject, ObservableObject {
     @Published private(set) var isSessionRunning = false
     @Published private(set) var isCapturing = false
     @Published private(set) var unavailableReason: String?
+    @Published private(set) var hasTorch = false
+    @Published private(set) var isTorchOn = false
+    @Published private(set) var supportsTwoXZoom = false
+    @Published private(set) var zoomFactor: CGFloat = 1.0
 
     let previewLayer: AVCaptureVideoPreviewLayer
 
@@ -416,6 +398,7 @@ private final class StillCameraController: NSObject, ObservableObject {
     private let photoOutput = AVCapturePhotoOutput()
     private let sessionQueue = DispatchQueue(label: "com.opendiff.stillcamera.session")
     private var isConfigured = false
+    private var activeCaptureDevice: AVCaptureDevice?
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var rotationObservations: [NSKeyValueObservation] = []
     private var photoCompletion: ((Result<UIImage, Error>) -> Void)?
@@ -487,6 +470,12 @@ private final class StillCameraController: NSObject, ObservableObject {
             }
         }
 
+        activeCaptureDevice = captureDevice
+        hasTorch = captureDevice.hasTorch && captureDevice.isTorchModeSupported(.on)
+        isTorchOn = captureDevice.isTorchActive
+        supportsTwoXZoom = captureDevice.maxAvailableVideoZoomFactor >= 2.0
+        zoomFactor = captureDevice.videoZoomFactor
+
         setupRotationCoordinator(for: captureDevice)
         startRunning()
     }
@@ -517,11 +506,96 @@ private final class StillCameraController: NSObject, ObservableObject {
         }
     }
 
+    func setTorch(enabled: Bool) {
+        guard let device = activeCaptureDevice, device.hasTorch else {
+            isTorchOn = false
+            return
+        }
+        let targetMode: AVCaptureDevice.TorchMode = enabled ? .on : .off
+        guard device.isTorchModeSupported(targetMode) else {
+            if !enabled {
+                isTorchOn = false
+            }
+            return
+        }
+
+        isTorchOn = enabled
+        sessionQueue.async { [weak self] in
+            do {
+                try device.lockForConfiguration()
+                device.torchMode = targetMode
+                device.unlockForConfiguration()
+            } catch {
+                let actualOn = device.isTorchActive
+                Task { @MainActor [weak self] in
+                    self?.isTorchOn = actualOn
+                }
+            }
+        }
+    }
+
+    func toggleTorch() {
+        setTorch(enabled: !isTorchOn)
+    }
+
+    func toggleZoom() {
+        guard let device = activeCaptureDevice, supportsTwoXZoom else { return }
+        let desiredZoom: CGFloat = zoomFactor >= 1.5 ? 1.0 : 2.0
+        let clampedZoom = min(
+            max(desiredZoom, device.minAvailableVideoZoomFactor),
+            device.maxAvailableVideoZoomFactor
+        )
+        zoomFactor = clampedZoom
+        sessionQueue.async {
+            do {
+                try device.lockForConfiguration()
+                device.ramp(toVideoZoomFactor: clampedZoom, withRate: 12.0)
+                device.unlockForConfiguration()
+            } catch {
+                return
+            }
+        }
+    }
+
+    func focusAndExpose(at previewPoint: CGPoint) {
+        guard let device = activeCaptureDevice else { return }
+        let devicePoint = previewLayer.captureDevicePointConverted(fromLayerPoint: previewPoint)
+        guard devicePoint.x.isFinite, devicePoint.y.isFinite else { return }
+
+        sessionQueue.async {
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = devicePoint
+                    if device.isFocusModeSupported(.continuousAutoFocus) {
+                        device.focusMode = .continuousAutoFocus
+                    } else if device.isFocusModeSupported(.autoFocus) {
+                        device.focusMode = .autoFocus
+                    }
+                }
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = devicePoint
+                    if device.isExposureModeSupported(.continuousAutoExposure) {
+                        device.exposureMode = .continuousAutoExposure
+                    } else if device.isExposureModeSupported(.autoExpose) {
+                        device.exposureMode = .autoExpose
+                    }
+                }
+                device.isSubjectAreaChangeMonitoringEnabled = true
+                device.unlockForConfiguration()
+            } catch {
+                return
+            }
+        }
+    }
+
     func teardown() {
+        setTorch(enabled: false)
         rotationObservations.forEach { $0.invalidate() }
         rotationObservations.removeAll()
         rotationCoordinator = nil
         photoCompletion = nil
+        activeCaptureDevice = nil
         stopRunning()
     }
 
@@ -628,6 +702,7 @@ extension StillCameraController: AVCapturePhotoCaptureDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.isCapturing = false
+            self.setTorch(enabled: false)
             let completion = self.photoCompletion
             self.photoCompletion = nil
 
@@ -692,6 +767,7 @@ struct ReceiptScannerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @AppStorage("saveScannedPhotosToLibrary") private var saveScannedPhotosToLibrary = false
+    @Namespace private var modeSwitchNamespace
 
     let onApply: (ScannedFuelDraft) -> Void
 
@@ -700,6 +776,11 @@ struct ReceiptScannerSheet: View {
     @State private var framingMode: ScannerFramingMode = .pump
     @State private var activePreviewSize: CGSize = .zero
     @State private var activeGuideRect: CGRect = .zero
+
+    @State private var focusIndicatorPoint: CGPoint?
+    @State private var focusIndicatorScale: CGFloat = 1.35
+    @State private var focusIndicatorOpacity: Double = 0
+    @State private var focusHideToken: UUID = UUID()
 
     @State private var capturedPreviewImage: UIImage?
     @State private var isRecognizing = false
@@ -748,22 +829,71 @@ struct ReceiptScannerSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        Group {
             if !SmartFuelOcrSolver.isAppleIntelligenceAvailable {
-                appleIntelligenceRequiredBody
+                NavigationStack {
+                    scannerUnavailableBody
+                }
+            } else if isShowingCameraPreview {
+                cameraPreviewBody
+                    .preferredColorScheme(.dark)
             } else {
-                scannerBody
+                NavigationStack {
+                    reviewFormBody
+                        .navigationTitle("Scan Pump or Receipt")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .modifier(VisibleNavigationBarToolbarModifier())
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Cancel") {
+                                    dismissKeyboard()
+                                    cameraController.setTorch(enabled: false)
+                                    cameraController.stopRunning()
+                                    dismiss()
+                                }
+                            }
+                            ToolbarItemGroup(placement: .confirmationAction) {
+                                if capturedPreviewImage != nil || hasCompletedScan {
+                                    Button("Retake") {
+                                        retakePhoto()
+                                    }
+                                    .disabled(isRecognizing)
+                                }
+                                Button("Use Values") {
+                                    applyDraftAndDismiss()
+                                }
+                                .disabled(!hasCompletedScan || isRecognizing)
+                            }
+                        }
+                }
             }
+        }
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task {
+                await loadAndScan(item: newItem)
+            }
+        }
+        .task {
+            if SmartFuelOcrSolver.isAppleIntelligenceAvailable,
+               capturedPreviewImage == nil,
+               !hasCompletedScan,
+               !isRecognizing {
+                await cameraController.prepareAndStart()
+            }
+        }
+        .onDisappear {
+            cameraController.teardown()
         }
     }
 
     @ViewBuilder
-    private var appleIntelligenceRequiredBody: some View {
+    private var scannerUnavailableBody: some View {
         ContentUnavailableView {
-            Label("Apple Intelligence Required", systemImage: "sparkles")
+            Label("Scanner Unavailable", systemImage: "camera.viewfinder")
         } description: {
             Text(
-                "Pump and receipt scanning requires an Apple Intelligence-capable device with Apple Intelligence enabled. You can still enter fuel details manually."
+                "Fuel pump and receipt scanning is unavailable on this device. You can still enter fuel details manually."
             )
         } actions: {
             Button("Enter Manually") {
@@ -785,79 +915,38 @@ struct ReceiptScannerSheet: View {
     }
 
     @ViewBuilder
-    private var scannerBody: some View {
-        Group {
-            if isShowingCameraPreview {
-                cameraPreviewBody
-            } else {
-                reviewFormBody
-            }
-        }
-        .navigationTitle("Scan Pump or Receipt")
-        .navigationBarTitleDisplayMode(.inline)
-        .modifier(VisibleNavigationBarToolbarModifier())
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") {
-                    dismissKeyboard()
-                    cameraController.stopRunning()
-                    dismiss()
-                }
-            }
-            if isShowingCameraPreview && SmartFuelOcrSolver.isAppleIntelligenceAvailable {
-                ToolbarItem(placement: .principal) {
-                    AppleIntelligencePill(isBusy: false)
-                }
-            }
-            ToolbarItemGroup(placement: .confirmationAction) {
-                if !isShowingCameraPreview {
-                    if capturedPreviewImage != nil || hasCompletedScan {
-                        Button("Retake") {
-                            retakePhoto()
-                        }
-                        .disabled(isRecognizing)
-                    }
-                    Button("Use Values") {
-                        applyDraftAndDismiss()
-                    }
-                    .disabled(!hasCompletedScan || isRecognizing)
-                }
-            }
-        }
-        .onChange(of: selectedPhotoItem) { _, newItem in
-            guard let newItem else { return }
-            Task {
-                await loadAndScan(item: newItem)
-            }
-        }
-        .task {
-            if capturedPreviewImage == nil && !hasCompletedScan && !isRecognizing {
-                await cameraController.prepareAndStart()
-            }
-        }
-        .onDisappear {
-            cameraController.teardown()
-        }
-    }
-
-    @ViewBuilder
     private var cameraPreviewBody: some View {
         ZStack {
             GeometryReader { proxy in
                 let guideRect = LiveFramingGuideOverlay.guideRect(
                     in: proxy.size,
+                    safeAreaInsets: proxy.safeAreaInsets,
                     mode: framingMode
                 )
 
                 ZStack(alignment: .topLeading) {
                     StillCameraPreviewRepresentable(previewLayer: cameraController.previewLayer)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .contentShape(Rectangle())
+                        .onTapGesture { location in
+                            handleFocusTap(at: location)
+                        }
+
+                    if let focusPoint = focusIndicatorPoint {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(Color.yellow, lineWidth: 1.5)
+                            .frame(width: 76, height: 76)
+                            .scaleEffect(focusIndicatorScale)
+                            .opacity(focusIndicatorOpacity)
+                            .position(focusPoint)
+                            .allowsHitTesting(false)
+                    }
 
                     LiveFramingGuideOverlay(
                         guideRect: guideRect,
-                        mode: framingMode,
-                        isLocked: false
+                        mode: framingMode
                     )
-                    .animation(.easeInOut(duration: 0.2), value: framingMode)
+                    .animation(.snappy(duration: 0.28), value: framingMode)
                 }
                 .onAppear {
                     activePreviewSize = proxy.size
@@ -865,73 +954,202 @@ struct ReceiptScannerSheet: View {
                 }
                 .onChange(of: proxy.size) { _, newSize in
                     activePreviewSize = newSize
-                    activeGuideRect = LiveFramingGuideOverlay.guideRect(in: newSize, mode: framingMode)
+                    activeGuideRect = LiveFramingGuideOverlay.guideRect(
+                        in: newSize,
+                        safeAreaInsets: proxy.safeAreaInsets,
+                        mode: framingMode
+                    )
                 }
                 .onChange(of: framingMode) { _, newMode in
                     OpenDiffHaptics.selection()
-                    activeGuideRect = LiveFramingGuideOverlay.guideRect(in: proxy.size, mode: newMode)
+                    activeGuideRect = LiveFramingGuideOverlay.guideRect(
+                        in: proxy.size,
+                        safeAreaInsets: proxy.safeAreaInsets,
+                        mode: newMode
+                    )
                 }
             }
-            .ignoresSafeArea(edges: .bottom)
+            .ignoresSafeArea()
 
             AdaptiveGlassContainer(spacing: 14) {
-                VStack(spacing: 14) {
-                    Spacer()
-
-                    Picker("Framing Mode", selection: $framingMode) {
-                        ForEach(ScannerFramingMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(4)
-                    .openDiffGlass(
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous),
-                        interactive: true
-                    )
-                    .frame(maxWidth: 240)
-
-                    HStack(spacing: 18) {
-                        PhotosPicker(
-                            selection: $selectedPhotoItem,
-                            matching: .images
-                        ) {
-                            Label("Choose Photo", systemImage: "photo.on.rectangle")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .openDiffGlass(in: Capsule(), interactive: true)
-                        }
-                        .foregroundStyle(.primary)
-                        .disabled(cameraController.isCapturing)
-
+                VStack(spacing: 0) {
+                    HStack {
                         Button {
-                            snapStillPhoto()
+                            dismissKeyboard()
+                            cameraController.setTorch(enabled: false)
+                            cameraController.stopRunning()
+                            dismiss()
                         } label: {
-                            ZStack {
-                                Circle()
-                                    .strokeBorder(.white, lineWidth: 4)
-                                    .frame(width: 72, height: 72)
-                                Circle()
-                                    .fill(cameraController.isCapturing ? Color.gray : Color.white)
-                                    .frame(width: 58, height: 58)
-                                if cameraController.isCapturing {
-                                    ProgressView()
-                                        .tint(.black)
-                                }
-                            }
-                            .accessibilityLabel("Snap Photo")
+                            Image(systemName: "xmark")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                                .openDiffClearGlass(in: Circle(), interactive: true)
                         }
                         .buttonStyle(.plain)
-                        .disabled(cameraController.isCapturing || !cameraController.isSessionRunning)
+                        .accessibilityLabel("Close")
 
-                        Color.clear
-                            .frame(width: 112, height: 36)
+                        Spacer()
+
+                        if cameraController.hasTorch {
+                            Button {
+                                OpenDiffHaptics.selection()
+                                cameraController.toggleTorch()
+                            } label: {
+                                Image(systemName: cameraController.isTorchOn ? "bolt.fill" : "bolt.slash.fill")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(cameraController.isTorchOn ? Color.yellow : Color.white)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
+                                    .openDiffClearGlass(
+                                        in: Circle(),
+                                        tint: cameraController.isTorchOn ? Color.yellow.opacity(0.22) : nil,
+                                        interactive: true
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Flash")
+                            .accessibilityValue(cameraController.isTorchOn ? "On" : "Off")
+                        } else {
+                            Color.clear
+                                .frame(width: 44, height: 44)
+                        }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+
+                    Spacer()
+
+                    VStack(spacing: 18) {
+                        modeSwitcherCapsule
+
+                        HStack {
+                            PhotosPicker(
+                                selection: $selectedPhotoItem,
+                                matching: .images
+                            ) {
+                                Image(systemName: "photo.on.rectangle")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 48, height: 48)
+                                    .contentShape(Circle())
+                                    .openDiffClearGlass(in: Circle(), interactive: true)
+                            }
+                            .disabled(cameraController.isCapturing)
+                            .accessibilityLabel("Choose Photo")
+
+                            Spacer()
+
+                            Button {
+                                snapStillPhoto()
+                            } label: {
+                                ZStack {
+                                    Circle()
+                                        .strokeBorder(.white, lineWidth: 4)
+                                        .frame(width: 74, height: 74)
+                                    Circle()
+                                        .fill(cameraController.isCapturing ? Color.gray : Color.white)
+                                        .frame(width: 60, height: 60)
+                                    if cameraController.isCapturing {
+                                        ProgressView()
+                                            .tint(.black)
+                                    }
+                                }
+                                .contentShape(Circle())
+                                .accessibilityLabel("Snap Photo")
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(cameraController.isCapturing || !cameraController.isSessionRunning)
+
+                            Spacer()
+
+                            if cameraController.supportsTwoXZoom {
+                                Button {
+                                    OpenDiffHaptics.selection()
+                                    cameraController.toggleZoom()
+                                } label: {
+                                    Text(cameraController.zoomFactor >= 1.5 ? "2×" : "1×")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(cameraController.zoomFactor >= 1.5 ? Color.yellow : Color.white)
+                                        .frame(width: 48, height: 48)
+                                        .contentShape(Circle())
+                                        .openDiffClearGlass(in: Circle(), interactive: true)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(cameraController.isCapturing || !cameraController.isSessionRunning)
+                                .accessibilityLabel("Zoom")
+                                .accessibilityValue(cameraController.zoomFactor >= 1.5 ? "2×" : "1×")
+                            } else {
+                                Color.clear
+                                    .frame(width: 48, height: 48)
+                            }
+                        }
+                        .padding(.horizontal, 28)
+                    }
+                    .padding(.bottom, 18)
                 }
-                .padding(.bottom, 22)
             }
+        }
+        .background(Color.black.ignoresSafeArea())
+    }
+
+    private var modeSwitcherCapsule: some View {
+        HStack(spacing: 4) {
+            ForEach(ScannerFramingMode.allCases) { mode in
+                let isSelected = (framingMode == mode)
+                Button {
+                    guard framingMode != mode else { return }
+                    withAnimation(.snappy(duration: 0.24)) {
+                        framingMode = mode
+                    }
+                } label: {
+                    Text(mode.rawValue)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isSelected ? .white : .white.opacity(0.75))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.24))
+                                    .matchedGeometryEffect(id: "scannerModePill", in: modeSwitchNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            }
+        }
+        .padding(4)
+        .openDiffClearGlass(in: Capsule(), interactive: true)
+    }
+
+    private func handleFocusTap(at point: CGPoint) {
+        cameraController.focusAndExpose(at: point)
+        OpenDiffHaptics.impact(.light)
+
+        let token = UUID()
+        focusHideToken = token
+        focusIndicatorPoint = point
+        focusIndicatorScale = 1.35
+        focusIndicatorOpacity = 1.0
+
+        withAnimation(.spring(duration: 0.22)) {
+            focusIndicatorScale = 1.0
+        }
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard focusHideToken == token else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                focusIndicatorOpacity = 0.0
+            }
+            try? await Task.sleep(for: .milliseconds(260))
+            guard focusHideToken == token else { return }
+            focusIndicatorPoint = nil
         }
     }
 
@@ -1021,14 +1239,10 @@ struct ReceiptScannerSheet: View {
                         ProgressView()
                         Text(
                             isReviewAiExtracting
-                                ? "Analyzing frame with Apple Intelligence…"
+                                ? "Extracting fuel values…"
                                 : "Running on-device text recognition…"
                         )
                         .foregroundStyle(.secondary)
-                        if isReviewAiExtracting {
-                            Spacer()
-                            AppleIntelligencePill(isBusy: true)
-                        }
                     }
                 }
             }
@@ -1232,15 +1446,12 @@ struct ReceiptScannerSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
-
-            if isReviewAiAssisted {
-                AppleIntelligencePill(isBusy: false)
-            }
         }
     }
 
     private func applyDraftAndDismiss() {
         dismissKeyboard()
+        cameraController.setTorch(enabled: false)
         cameraController.stopRunning()
 
         let trimmedDate = dateText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1380,6 +1591,7 @@ struct ReceiptScannerSheet: View {
 
     @MainActor
     private func loadAndScan(item: PhotosPickerItem) async {
+        cameraController.setTorch(enabled: false)
         cameraController.stopRunning()
         errorMessage = nil
         isRecognizing = true
@@ -1584,36 +1796,89 @@ struct ReceiptScannerSheet: View {
     }
 }
 
+private struct CornerBracketsShape: Shape {
+    var armLength: CGFloat = 24
+    var cornerRadius: CGFloat = 12
+
+    func path(in rect: CGRect) -> Path {
+        let arm = min(armLength, rect.width * 0.35, rect.height * 0.35)
+        let r = min(cornerRadius, arm * 0.5)
+        var path = Path()
+
+        // Top-left
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + arm))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX + r, y: rect.minY),
+            control: CGPoint(x: rect.minX, y: rect.minY)
+        )
+        path.addLine(to: CGPoint(x: rect.minX + arm, y: rect.minY))
+
+        // Top-right
+        path.move(to: CGPoint(x: rect.maxX - arm, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY + r),
+            control: CGPoint(x: rect.maxX, y: rect.minY)
+        )
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + arm))
+
+        // Bottom-right
+        path.move(to: CGPoint(x: rect.maxX, y: rect.maxY - arm))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX - r, y: rect.maxY),
+            control: CGPoint(x: rect.maxX, y: rect.maxY)
+        )
+        path.addLine(to: CGPoint(x: rect.maxX - arm, y: rect.maxY))
+
+        // Bottom-left
+        path.move(to: CGPoint(x: rect.minX + arm, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX, y: rect.maxY - r),
+            control: CGPoint(x: rect.minX, y: rect.maxY)
+        )
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - arm))
+
+        return path
+    }
+}
+
 private struct LiveFramingGuideOverlay: View {
     let guideRect: CGRect
     let mode: ScannerFramingMode
-    let isLocked: Bool
 
-    static func guideRect(in size: CGSize, mode: ScannerFramingMode) -> CGRect {
+    static func guideRect(
+        in size: CGSize,
+        safeAreaInsets: EdgeInsets,
+        mode: ScannerFramingMode
+    ) -> CGRect {
         guard size.width > 0, size.height > 0 else {
             return .zero
         }
+
+        let topReserved = safeAreaInsets.top + 72
+        let bottomReserved = max(safeAreaInsets.bottom, 16) + 190
+        let bandHeight = max(160, size.height - topReserved - bottomReserved)
 
         switch mode {
         case .pump:
             let horizontalPadding: CGFloat = 24
             let maxBoxWidth: CGFloat = 360
-            let width = min(max(size.width - horizontalPadding * 2, 140), maxBoxWidth)
-            let height = min(220, max(size.height * 0.27, 165))
+            let width = min(max(size.width - horizontalPadding * 2, 180), maxBoxWidth)
+            let height = min(bandHeight * 0.62, max(width * 0.56, 150))
             let originX = (size.width - width) * 0.5
-            let originY = max(24, (size.height - height) * 0.34)
+            let originY = topReserved + (bandHeight - height) * 0.42
             return CGRect(x: originX, y: originY, width: width, height: height)
 
         case .receipt:
             let horizontalPadding: CGFloat = 44
             let maxBoxWidth: CGFloat = 300
             let width = min(max(size.width - horizontalPadding * 2, 160), maxBoxWidth)
-            let maxAvailableHeight = max(220, size.height - 260)
-            let height = min(maxAvailableHeight, max(size.height * 0.54, 280))
+            let height = min(bandHeight * 0.90, max(width * 1.48, 280))
             let originX = (size.width - width) * 0.5
-            let preferredY = (size.height - height) * 0.24
-            let maxOriginY = max(20, size.height - 220 - height)
-            let originY = max(20, min(preferredY, maxOriginY))
+            let originY = topReserved + (bandHeight - height) * 0.45
             return CGRect(x: originX, y: originY, width: width, height: height)
         }
     }
@@ -1621,29 +1886,22 @@ private struct LiveFramingGuideOverlay: View {
     var body: some View {
         if !guideRect.isEmpty {
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.white.opacity(0.03))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(
-                                isLocked ? Color.green.opacity(0.9) : Color.white.opacity(0.72),
-                                style: StrokeStyle(lineWidth: 2, dash: [8, 6])
-                            )
+                CornerBracketsShape(armLength: 24, cornerRadius: 12)
+                    .stroke(
+                        Color.white,
+                        style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
                     )
+                    .shadow(color: Color.black.opacity(0.55), radius: 4, x: 0, y: 1)
                     .frame(width: guideRect.width, height: guideRect.height)
                     .position(x: guideRect.midX, y: guideRect.midY)
 
-                Text(
-                    mode == .pump
-                        ? "Align pump total & gallons inside frame"
-                        : "Align vertical receipt inside frame"
-                )
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .openDiffGlass(in: Capsule(), tint: .black.opacity(0.45))
-                .position(x: guideRect.midX, y: guideRect.maxY + 22)
+                Text(mode == .pump ? "Align pump display" : "Align receipt")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .openDiffClearGlass(in: Capsule())
+                    .position(x: guideRect.midX, y: guideRect.maxY + 24)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(false)

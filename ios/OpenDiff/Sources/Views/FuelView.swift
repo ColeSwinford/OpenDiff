@@ -447,7 +447,7 @@ private struct AddFuelEntrySheet: View {
                 }
                 .openDiffHideSharedKeyboardBackground()
             }
-            .sheet(isPresented: $isShowingScanner) {
+            .fullScreenCover(isPresented: $isShowingScanner) {
                 ReceiptScannerSheet { draft in
                     applyScannedDraft(draft)
                 }
@@ -500,9 +500,6 @@ private struct AddFuelEntrySheet: View {
                     .lineLimit(1)
             }
             Spacer()
-            if draft.isAiAssisted {
-                AppleIntelligencePill(isBusy: false)
-            }
         }
         .padding(.vertical, 2)
     }

@@ -378,6 +378,39 @@ private struct OpenDiffGlassModifier<S: InsettableShape>: ViewModifier {
     }
 }
 
+private struct OpenDiffClearGlassModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            if let tint {
+                if interactive {
+                    content.glassEffect(.clear.tint(tint).interactive(), in: shape)
+                } else {
+                    content.glassEffect(.clear.tint(tint), in: shape)
+                }
+            } else {
+                if interactive {
+                    content.glassEffect(.clear.interactive(), in: shape)
+                } else {
+                    content.glassEffect(.clear, in: shape)
+                }
+            }
+        } else {
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(
+                    shape.strokeBorder(
+                        (tint ?? Color.white).opacity(0.22),
+                        lineWidth: 0.75
+                    )
+                )
+        }
+    }
+}
+
 extension View {
     func openDiffGlass<S: InsettableShape>(
         in shape: S,
@@ -385,6 +418,14 @@ extension View {
         interactive: Bool = false
     ) -> some View {
         modifier(OpenDiffGlassModifier(shape: shape, tint: tint, interactive: interactive))
+    }
+
+    func openDiffClearGlass<S: InsettableShape>(
+        in shape: S,
+        tint: Color? = nil,
+        interactive: Bool = false
+    ) -> some View {
+        modifier(OpenDiffClearGlassModifier(shape: shape, tint: tint, interactive: interactive))
     }
 
     func openDiffNumeric() -> some View {
