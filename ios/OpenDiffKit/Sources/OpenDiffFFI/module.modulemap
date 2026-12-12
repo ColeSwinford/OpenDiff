@@ -1,0 +1,4 @@
+module opendiff_ffiFFI {
+    header "opendiff_ffiFFI.h"
+    export *
+}

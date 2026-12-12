@@ -1,0 +1,617 @@
+import OpenDiffKit
+import SwiftUI
+
+private struct FuelEntrySheetItem: Identifiable {
+    let entry: FuelEntry
+    var id: Int64 { entry.id }
+}
+
+struct FuelView: View {
+    @EnvironmentObject private var store: OpenDiffStore
+    let onSwitchToGarage: () -> Void
+
+    @State private var isShowingAddFuel = false
+    @State private var editingFuelEntry: FuelEntrySheetItem?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.selectedVehicle != nil {
+                    List {
+                        if let stats = store.fuelEconomyStats {
+                            economySummarySection(stats)
+                            segmentsSection(stats.segments)
+                        }
+                        entriesSection
+                    }
+                    .listStyle(.insetGrouped)
+                } else {
+                    ContentUnavailableView {
+                        Label("No Vehicle Selected", systemImage: "fuelpump")
+                    } description: {
+                        Text("Select or add a vehicle in Garage to track fuel economy.")
+                    } actions: {
+                        Button("Open Garage", action: onSwitchToGarage)
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            .navigationTitle("Fuel & Economy")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    VehiclePickerMenu()
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if store.selectedVehicle != nil {
+                        Button {
+                            isShowingAddFuel = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("Add Fuel Entry")
+                    }
+                }
+            }
+            .sheet(isPresented: $isShowingAddFuel) {
+                if let vehicleId = store.selectedVehicleId {
+                    AddFuelEntrySheet(vehicleId: vehicleId, existingEntry: nil)
+                }
+            }
+            .sheet(item: $editingFuelEntry) { item in
+                AddFuelEntrySheet(
+                    vehicleId: item.entry.vehicleId,
+                    existingEntry: item.entry
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func economySummarySection(_ stats: FuelEconomyStats) -> some View {
+        Section("Overall Economy") {
+            LabeledContent("Average Economy") {
+                Text(
+                    stats.overallEconomyHundredths.map {
+                        "\(Formatting.economyHundredths($0)) MPG"
+                    } ?? "--"
+                )
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .openDiffNumeric()
+                .animation(.snappy, value: stats.overallEconomyHundredths)
+            }
+
+            LabeledContent("Total Fuel") {
+                Text("\(Formatting.milliunits(stats.totalFuelMilliunits)) gal")
+                    .lineLimit(1)
+                    .openDiffNumeric()
+                    .animation(.snappy, value: stats.totalFuelMilliunits)
+            }
+
+            LabeledContent("Tracked Distance") {
+                Text(Formatting.odometer(stats.trackedDistance))
+                    .lineLimit(1)
+                    .openDiffNumeric()
+                    .animation(.snappy, value: stats.trackedDistance)
+            }
+
+            LabeledContent("Total Spend") {
+                Text(Formatting.cents(stats.totalCostCents))
+                    .lineLimit(1)
+                    .openDiffNumeric()
+                    .animation(.snappy, value: stats.totalCostCents)
+            }
+
+            LabeledContent("Fill-Ups") {
+                Text("\(stats.entryCount)")
+                    .lineLimit(1)
+                    .openDiffNumeric()
+                    .animation(.snappy, value: stats.entryCount)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func segmentsSection(_ segments: [FuelSegment]) -> some View {
+        if !segments.isEmpty {
+            Section("Full-to-Full Segments") {
+                ForEach(Array(segments.reversed().enumerated()), id: \.offset) { _, segment in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text("\(segment.startDate) → \(segment.endDate)")
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                                .openDiffNumeric()
+                            Spacer()
+                            Text(
+                                segment.economyHundredths.map {
+                                    "\(Formatting.economyHundredths($0)) MPG"
+                                } ?? "--"
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .openDiffNumeric()
+                        }
+
+                        HStack(spacing: 12) {
+                            Text(Formatting.odometer(segment.distance))
+                                .lineLimit(1)
+                            Text("\(Formatting.milliunits(segment.fuelMilliunits)) gal")
+                                .lineLimit(1)
+                            Text(Formatting.cents(segment.costCents))
+                                .lineLimit(1)
+                            if segment.fillCount > 1 {
+                                Text("\(segment.fillCount) fills")
+                                    .lineLimit(1)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .openDiffNumeric()
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var entriesSection: some View {
+        Section("Fuel Log") {
+            if store.fuelEntries.isEmpty {
+                ContentUnavailableView(
+                    "No Fuel Entries",
+                    systemImage: "fuelpump",
+                    description: Text("Tap + to log a fill-up or import LubeLogger gas records.")
+                )
+            } else {
+                ForEach(store.fuelEntries, id: \.id) { entry in
+                    Button {
+                        editingFuelEntry = FuelEntrySheetItem(entry: entry)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text(entry.date)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                    .openDiffNumeric()
+                                Spacer()
+                                Text(Formatting.cents(entry.costCents))
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                    .openDiffNumeric()
+                            }
+
+                            HStack(spacing: 12) {
+                                if let odometer = entry.odometer {
+                                    Text(Formatting.odometer(odometer))
+                                        .lineLimit(1)
+                                }
+                                Text("\(Formatting.milliunits(entry.fuelMilliunits)) gal")
+                                    .lineLimit(1)
+                                if let unitPriceDisplay = Formatting.effectiveUnitPriceDisplay(
+                                    totalCostCents: entry.costCents,
+                                    volumeMilliunits: entry.fuelMilliunits
+                                ) {
+                                    Text(unitPriceDisplay)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .openDiffNumeric()
+
+                            if !entry.isFullTank || entry.missedFillUp || !(entry.notes ?? "").isEmpty {
+                                HStack(spacing: 8) {
+                                    if !entry.isFullTank {
+                                        StatusPill(text: "Partial", color: .orange)
+                                    }
+                                    if entry.missedFillUp {
+                                        StatusPill(text: "Missed Fill-Up", color: .red)
+                                    }
+                                    if let notes = entry.notes, !notes.isEmpty {
+                                        Text(notes)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .tint(.primary)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            Task {
+                                await store.deleteFuelEntry(id: entry.id)
+                            }
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+
+                        Button {
+                            editingFuelEntry = FuelEntrySheetItem(entry: entry)
+                        } label: {
+                            Label("Edit", systemImage: "pencil")
+                        }
+                        .tint(.blue)
+                    }
+                    .contextMenu {
+                        Button {
+                            editingFuelEntry = FuelEntrySheetItem(entry: entry)
+                        } label: {
+                            Label("Edit Fill-Up", systemImage: "pencil")
+                        }
+
+                        Button(role: .destructive) {
+                            Task {
+                                await store.deleteFuelEntry(id: entry.id)
+                            }
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct AddFuelEntrySheet: View {
+    @EnvironmentObject private var store: OpenDiffStore
+    @Environment(\.dismiss) private var dismiss
+
+    let vehicleId: Int64
+    let existingEntry: FuelEntry?
+
+    @State private var date: String
+    @State private var odometerText: String
+    @State private var fuelText: String
+    @State private var costText: String
+    @State private var isFullTank: Bool
+    @State private var missedFillUp: Bool
+    @State private var notes: String
+    @State private var isSaving: Bool = false
+    @State private var inlineError: String?
+    @State private var isShowingScanner = false
+    @State private var scannedDraft: ScannedFuelDraft?
+    @State private var candidateTarget: OcrCandidateRole = .total
+    @FocusState private var isNotesFocused: Bool
+    #if DEBUG
+    @State private var copiedDebugLayoutJson = false
+    #endif
+
+    init(vehicleId: Int64, existingEntry: FuelEntry? = nil) {
+        self.vehicleId = vehicleId
+        self.existingEntry = existingEntry
+        _date = State(initialValue: existingEntry?.date ?? todayIsoDate())
+        _odometerText = State(initialValue: existingEntry?.odometer.map(String.init) ?? "")
+        _fuelText = State(initialValue: existingEntry.map { Formatting.milliunits($0.fuelMilliunits) } ?? "")
+        _costText = State(initialValue: existingEntry.map { Formatting.editableDollars(fromCents: $0.costCents) } ?? "")
+        _isFullTank = State(initialValue: existingEntry?.isFullTank ?? true)
+        _missedFillUp = State(initialValue: existingEntry?.missedFillUp ?? false)
+        _notes = State(initialValue: existingEntry?.notes ?? "")
+    }
+
+    private var currentCostCents: Int64? {
+        let trimmedCost = costText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedCost.isEmpty else { return nil }
+        return Formatting.parseCurrencyToCents(trimmedCost)
+    }
+
+    private var currentFuelMilliunits: Int64? {
+        Formatting.parseDecimalToMilliunits(fuelText)
+    }
+
+    private var liveEffectivePriceMilliunits: Int64? {
+        guard let cents = currentCostCents,
+              let volume = currentFuelMilliunits else {
+            return nil
+        }
+        return Formatting.effectiveUnitPriceMilliunits(
+            totalCostCents: cents,
+            volumeMilliunits: volume
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let inlineError {
+                    Section {
+                        Text(inlineError)
+                            .foregroundStyle(.red)
+                            .font(.subheadline)
+                    }
+                }
+
+                if SmartFuelOcrSolver.isAppleIntelligenceAvailable {
+                    Section("Receipt / Pump OCR") {
+                        Button {
+                            isNotesFocused = false
+                            dismissKeyboard()
+                            isShowingScanner = true
+                        } label: {
+                            Label("Scan Pump or Receipt", systemImage: "camera.viewfinder")
+                        }
+
+                        if let scannedDraft {
+                            scanStatusRow(for: scannedDraft)
+
+                            if !scannedDraft.detectedCandidates.isEmpty {
+                                OcrCandidateChipsBar(
+                                    candidates: scannedDraft.detectedCandidates,
+                                    selectedTarget: $candidateTarget,
+                                    currentTotalCents: currentCostCents,
+                                    currentVolumeMilliunits: currentFuelMilliunits
+                                ) { candidate, role in
+                                    assignCandidate(candidate, to: role)
+                                }
+                            }
+
+                            #if DEBUG
+                            if !scannedDraft.ocrBlocks.isEmpty {
+                                Button {
+                                    copiedDebugLayoutJson = DebugOcrLayoutExporter.copyToPasteboard(
+                                        blocks: scannedDraft.ocrBlocks
+                                    )
+                                } label: {
+                                    Label(
+                                        copiedDebugLayoutJson ? "Copied OCR Layout JSON" : "Copy OCR Layout JSON",
+                                        systemImage: copiedDebugLayoutJson ? "checkmark.circle.fill" : "doc.on.doc"
+                                    )
+                                }
+                            }
+                            #endif
+                        }
+                    }
+                }
+
+                Section("Fill-Up Details") {
+                    IsoDatePickerRow(
+                        title: "Date",
+                        isoDate: $date,
+                        badge: scannedDraft?.dateSource
+                    )
+
+                    badgedFieldRow(
+                        label: "Odometer (Optional)",
+                        placeholder: "Optional (e.g., 45120)",
+                        text: $odometerText,
+                        keyboardType: .numberPad,
+                        badge: nil
+                    )
+                    badgedFieldRow(
+                        label: "Fuel Consumed (gal)",
+                        placeholder: "e.g., 12.450",
+                        text: $fuelText,
+                        keyboardType: .decimalPad,
+                        badge: scannedDraft?.volumeSource
+                    )
+                    badgedFieldRow(
+                        label: "Total Cost ($)",
+                        placeholder: "e.g., 42.50",
+                        text: $costText,
+                        keyboardType: .decimalPad,
+                        badge: scannedDraft?.totalCostSource
+                    )
+
+                    if let effectivePrice = liveEffectivePriceMilliunits {
+                        LabeledContent {
+                            Text("$\(Formatting.milliunits(effectivePrice)) /gal")
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .openDiffNumeric()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("Effective $/Gal")
+                                ScanFieldBadge(kind: .calculated)
+                            }
+                        }
+                    }
+                }
+
+                Section("Chain Flags") {
+                    Toggle("Full Tank Fill-Up", isOn: $isFullTank)
+                    Toggle("Missed Previous Fill-Up", isOn: $missedFillUp)
+                }
+
+                Section("Notes (Optional)") {
+                    TextField("Station / Notes", text: $notes, axis: .vertical)
+                        .lineLimit(2...)
+                        .focused($isNotesFocused)
+                }
+            }
+            .navigationTitle(existingEntry == nil ? "Log Fuel" : "Edit Fuel")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        isNotesFocused = false
+                        dismissKeyboard()
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .keyboard) {
+                    KeyboardDoneToolbarContent {
+                        isNotesFocused = false
+                        dismissKeyboard()
+                    }
+                }
+                .openDiffHideSharedKeyboardBackground()
+            }
+            .sheet(isPresented: $isShowingScanner) {
+                ReceiptScannerSheet { draft in
+                    applyScannedDraft(draft)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func badgedFieldRow(
+        label: String,
+        placeholder: String,
+        text: Binding<String>,
+        keyboardType: UIKeyboardType,
+        badge: ScanFieldBadgeKind?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let badge {
+                HStack {
+                    Text(label)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                    ScanFieldBadge(kind: badge)
+                }
+            }
+            NumericTextField(
+                placeholder: badge == nil ? label : placeholder,
+                text: text,
+                keyboardType: keyboardType
+            )
+            .openDiffNumeric()
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func scanStatusRow(for draft: ScannedFuelDraft) -> some View {
+        let receipt = draft.receipt
+        HStack(spacing: 8) {
+            if receipt.totalCostCents != nil && receipt.volumeMilliunits != nil {
+                Label("Total & Gallons Applied", systemImage: "checkmark.seal.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.green)
+                    .lineLimit(1)
+            } else {
+                Label("Partial Scan — Review Numbers", systemImage: "doc.text.viewfinder")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if draft.isAiAssisted {
+                AppleIntelligencePill(isBusy: false)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func assignCandidate(_ candidate: OcrNumberCandidate, to role: OcrCandidateRole) {
+        OpenDiffHaptics.selection()
+        switch role {
+        case .total:
+            if let text = candidate.editableDollarsText {
+                costText = text
+            }
+        case .gallons:
+            if let text = candidate.editableMilliunitsText {
+                fuelText = text
+            }
+        }
+    }
+
+    private func applyScannedDraft(_ draft: ScannedFuelDraft) {
+        inlineError = nil
+        scannedDraft = draft
+        #if DEBUG
+        copiedDebugLayoutJson = false
+        #endif
+
+        let receipt = draft.receipt
+        if let scannedDate = receipt.date, Formatting.parseIsoDate(scannedDate) != nil {
+            date = scannedDate
+        }
+        if let volumeMilliunits = receipt.volumeMilliunits {
+            fuelText = Formatting.milliunits(volumeMilliunits)
+        }
+        if let totalCostCents = receipt.totalCostCents {
+            costText = Formatting.editableDollars(fromCents: totalCostCents)
+        }
+        if notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let stationName = draft.stationName, !stationName.isEmpty {
+            notes = stationName
+        }
+    }
+
+    private func save() {
+        guard !isSaving else { return }
+        isNotesFocused = false
+        dismissKeyboard()
+        inlineError = nil
+
+        let trimmedOdometer = odometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let odometer: Int64?
+        if trimmedOdometer.isEmpty {
+            odometer = nil
+        } else if let parsedOdometer = Formatting.parseOdometer(trimmedOdometer) {
+            odometer = parsedOdometer
+        } else {
+            inlineError = "Enter a valid whole odometer reading or leave blank."
+            return
+        }
+
+        guard let fuelMilliunits = Formatting.parseDecimalToMilliunits(fuelText) else {
+            inlineError = "Enter a valid fuel quantity (up to 3 decimal places)."
+            return
+        }
+        guard let costCents = Formatting.parseCurrencyToCents(costText) else {
+            inlineError = "Enter a valid cost (e.g., 42.50)."
+            return
+        }
+
+        let trimmedDate = date.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalNotes = trimmedNotes.isEmpty ? nil : trimmedNotes
+        let isFullTankValue = isFullTank
+        let missedFillUpValue = missedFillUp
+
+        isSaving = true
+        Task { @MainActor in
+            do {
+                if let existingEntry {
+                    try await store.updateFuelEntry(
+                        id: existingEntry.id,
+                        input: UpdateFuelEntry(
+                            date: trimmedDate,
+                            odometer: odometer,
+                            fuelMilliunits: fuelMilliunits,
+                            costCents: costCents,
+                            isFullTank: isFullTankValue,
+                            missedFillUp: missedFillUpValue,
+                            notes: finalNotes
+                        )
+                    )
+                } else {
+                    try await store.createFuelEntry(
+                        NewFuelEntry(
+                            vehicleId: vehicleId,
+                            date: trimmedDate,
+                            odometer: odometer,
+                            fuelMilliunits: fuelMilliunits,
+                            costCents: costCents,
+                            isFullTank: isFullTankValue,
+                            missedFillUp: missedFillUpValue,
+                            notes: finalNotes
+                        )
+                    )
+                }
+                OpenDiffHaptics.success()
+                dismiss()
+            } catch {
+                isSaving = false
+                inlineError = store.describeError(error)
+            }
+        }
+    }
+}

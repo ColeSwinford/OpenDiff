@@ -1,0 +1,90 @@
+[
+  {
+    "text": "REWARDS OFFER SAVE $0.20/GAL TODAY",
+    "x_milli": 90,
+    "y_milli": 930,
+    "width_milli": 820,
+    "height_milli": 22,
+    "confidence_milli": 940
+  },
+  {
+    "text": "$",
+    "x_milli": 150,
+    "y_milli": 700,
+    "width_milli": 40,
+    "height_milli": 90,
+    "confidence_milli": 990
+  },
+  {
+    "text": "52.40",
+    "x_milli": 200,
+    "y_milli": 700,
+    "width_milli": 270,
+    "height_milli": 90,
+    "confidence_milli": 990
+  },
+  {
+    "text": "13.439",
+    "x_milli": 150,
+    "y_milli": 560,
+    "width_milli": 300,
+    "height_milli": 90,
+    "confidence_milli": 990
+  },
+  {
+    "text": "GAL",
+    "x_milli": 465,
+    "y_milli": 565,
+    "width_milli": 95,
+    "height_milli": 36,
+    "confidence_milli": 980
+  },
+  {
+    "text": "PRICE/GAL",
+    "x_milli": 150,
+    "y_milli": 440,
+    "width_milli": 220,
+    "height_milli": 28,
+    "confidence_milli": 975
+  },
+  {
+    "text": "$3.89",
+    "x_milli": 150,
+    "y_milli": 370,
+    "width_milli": 170,
+    "height_milli": 60,
+    "confidence_milli": 985
+  },
+  {
+    "text": "9/10",
+    "x_milli": 330,
+    "y_milli": 388,
+    "width_milli": 70,
+    "height_milli": 34,
+    "confidence_milli": 980
+  },
+  {
+    "text": "87",
+    "x_milli": 80,
+    "y_milli": 190,
+    "width_milli": 50,
+    "height_milli": 26,
+    "confidence_milli": 960
+  },
+  {
+    "text": "$3.39",
+    "x_milli": 140,
+    "y_milli": 190,
+    "width_milli": 110,
+    "height_milli": 30,
+    "confidence_milli": 960
+  },
+  {
+    "text": "9/10",
+    "x_milli": 258,
+    "y_milli": 198,
+    "width_milli": 55,
+    "height_milli": 20,
+    "confidence_milli": 950
+  }
+]

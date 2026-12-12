@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/opendiff-core",
+    "crates/opendiff-cli",
+    "crates/opendiff-ffi",
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = "line-tables-only"

@@ -1,0 +1,40 @@
+# Zed
+.zed/
+
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# UniFFI & Compiled Apple Frameworks
+*.xcframework/
+ios/OpenDiffKit/Frameworks/*.xcframework
+
+# Swift & Xcode
+.build/
+.swiftpm/
+DerivedData/
+ios/OpenDiff/*.xcodeproj
+*.xcuserstate
+xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Signing Certificates & Environment
+.env
+.env.*
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+
+# Local Test Databases & OS Artifacts
+*.sqlite
+*.sqlite3
+*.db
+.DS_Store
+Thumbs.db
+desktop.ini

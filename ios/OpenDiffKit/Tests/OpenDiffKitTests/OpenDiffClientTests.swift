@@ -1,0 +1,1612 @@
+import Foundation
+import OpenDiffKit
+import XCTest
+
+final class OpenDiffClientTests: XCTestCase {
+    private func makeTempDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OpenDiffClientTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
+    }
+
+    private func fileSystemPath(for url: URL) -> String {
+        url.withUnsafeFileSystemRepresentation { cString in
+            cString.map { String(cString: $0) }
+        } ?? url.path
+    }
+
+    func testInitialSelectionVehicleSwitchingAndVehicleCrud() throws {
+        let tempDir = try makeTempDirectory()
+        let dbPath = fileSystemPath(for: tempDir.appendingPathComponent("client.sqlite"))
+
+        let client = try OpenDiffClient(path: dbPath, referenceDate: "2026-03-01")
+        XCTAssertTrue(client.vehicles.isEmpty)
+        XCTAssertNil(client.selectedVehicleId)
+        XCTAssertNil(client.selectedVehicle)
+        XCTAssertNil(client.currentOdometer)
+        XCTAssertTrue(client.modifications.isEmpty)
+        XCTAssertNil(client.buildCostSummary)
+        XCTAssertEqual(client.pragmaStatus?.journalMode.lowercased(), "delete")
+
+        let car = try client.createVehicle(
+            NewVehicle(
+                year: 2021,
+                make: "Subaru",
+                model: "Outback",
+                licensePlate: "ABC-123",
+                vin: nil,
+                notes: nil,
+                icon: "suv",
+                colorHex: "#15803D"
+            ),
+            referenceDate: "2026-03-01"
+        )
+        XCTAssertEqual(client.selectedVehicleId, car.id)
+        XCTAssertEqual(client.selectedVehicle, car)
+        XCTAssertEqual(car.icon, "suv")
+        XCTAssertEqual(car.colorHex, "#15803D")
+        XCTAssertEqual(client.vehicles.count, 1)
+        XCTAssertEqual(client.buildCostSummary?.totalCostCents, 0)
+        XCTAssertEqual(client.buildCostSummary?.modCount, 0)
+
+        let mower = try client.createVehicle(
+            NewVehicle(
+                year: nil,
+                make: "Honda",
+                model: "HRX217",
+                licensePlate: nil,
+                vin: nil,
+                notes: "Mower",
+                icon: "push_mower",
+                colorHex: "#dc2626"
+            ),
+            referenceDate: "2026-03-01"
+        )
+        XCTAssertEqual(client.selectedVehicleId, mower.id)
+        XCTAssertEqual(mower.icon, "push_mower")
+        XCTAssertEqual(mower.colorHex, "#DC2626")
+        XCTAssertEqual(client.vehicles.count, 2)
+
+        // Add odometer entry strictly for the car, verify switching reflects per-vehicle state.
+        try client.selectVehicle(car.id, referenceDate: "2026-03-01")
+        _ = try client.createOdometerEntry(
+            NewOdometerEntry(vehicleId: car.id, date: "2026-03-01", odometer: 32_500, notes: "Trip"),
+            referenceDate: "2026-03-01"
+        )
+        XCTAssertEqual(client.currentOdometer, 32_500)
+        XCTAssertEqual(client.odometerEntries.count, 1)
+
+        try client.selectVehicle(mower.id, referenceDate: "2026-03-01")
+        XCTAssertEqual(client.selectedVehicle, mower)
+        XCTAssertNil(client.currentOdometer)
+        XCTAssertTrue(client.odometerEntries.isEmpty)
+
+        // Updating vehicle refreshes published list and keeps selection.
+        let updatedMower = try client.updateVehicle(
+            id: mower.id,
+            input: UpdateVehicle(
+                year: nil,
+                make: "Honda",
+                model: "HRX217VKA",
+                licensePlate: nil,
+                vin: "MAGA-1234",
+                notes: "Updated",
+                icon: "riding_mower",
+                colorHex: "#d97706"
+            ),
+            referenceDate: "2026-03-01"
+        )
+        XCTAssertEqual(updatedMower.icon, "riding_mower")
+        XCTAssertEqual(updatedMower.colorHex, "#D97706")
+        XCTAssertEqual(client.selectedVehicle, updatedMower)
+
+        // Deleting currently selected vehicle falls back to remaining vehicle.
+        try client.deleteVehicle(id: mower.id, referenceDate: "2026-03-01")
+        XCTAssertEqual(client.vehicles.count, 1)
+        XCTAssertEqual(client.selectedVehicleId, car.id)
+        XCTAssertEqual(client.currentOdometer, 32_500)
+
+        // Selecting an unknown vehicle throws FfiError.NotFound and leaves state intact.
+        do {
+            try client.selectVehicle(999_999, referenceDate: "2026-03-01")
+            XCTFail("Expected FfiError.NotFound")
+        } catch let error as FfiError {
+            XCTAssertEqual(error, .NotFound(entity: "Vehicle", id: 999_999))
+        }
+        XCTAssertEqual(client.selectedVehicleId, car.id)
+
+        // Reopening with a fresh OpenDiffClient selects the first persisted vehicle automatically.
+        let reopenedClient = try OpenDiffClient(path: dbPath, referenceDate: "2026-03-01")
+        XCTAssertEqual(reopenedClient.vehicles.count, 1)
+        XCTAssertEqual(reopenedClient.selectedVehicleId, car.id)
+        XCTAssertEqual(reopenedClient.selectedVehicle?.icon, "suv")
+        XCTAssertEqual(reopenedClient.selectedVehicle?.colorHex, "#15803D")
+        XCTAssertEqual(reopenedClient.currentOdometer, 32_500)
+    }
+
+    func testRecordCrudAndDerivedStatsWorkflows() throws {
+        let refDate = "2026-03-01"
+        let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
+        let vehicle = try client.createVehicle(
+            NewVehicle(
+                year: 2020,
+                make: "Toyota",
+                model: "RAV4",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "suv",
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            referenceDate: refDate
+        )
+
+        // Service record CRUD
+        let service = try client.createServiceRecord(
+            NewServiceRecord(
+                vehicleId: vehicle.id,
+                date: "2026-01-15",
+                odometer: 40_000,
+                description: "Oil Change",
+                costCents: 8_500,
+                category: "Maintenance",
+                notes: nil,
+                kind: .service
+            ),
+            referenceDate: refDate
+        )
+        XCTAssertEqual(service.kind, .service)
+        XCTAssertEqual(client.serviceRecords.count, 1)
+        XCTAssertEqual(client.currentOdometer, 40_000)
+
+        let updatedService = try client.updateServiceRecord(
+            id: service.id,
+            input: UpdateServiceRecord(
+                date: "2026-01-15",
+                odometer: 40_000,
+                description: "Full Synthetic Oil Change",
+                costCents: 9_200,
+                category: "Maintenance",
+                notes: "0W-16",
+                kind: .repair
+            ),
+            referenceDate: refDate
+        )
+        XCTAssertEqual(updatedService.kind, .repair)
+        XCTAssertEqual(client.serviceRecords.first, updatedService)
+
+        // Odometer entry CRUD
+        let odom = try client.createOdometerEntry(
+            NewOdometerEntry(vehicleId: vehicle.id, date: "2026-02-15", odometer: 44_600, notes: nil),
+            referenceDate: refDate
+        )
+        _ = try client.updateOdometerEntry(
+            id: odom.id,
+            input: UpdateOdometerEntry(date: "2026-02-15", odometer: 44_700, notes: "Verified"),
+            referenceDate: refDate
+        )
+        XCTAssertEqual(client.odometerEntries.first?.odometer, 44_700)
+        XCTAssertEqual(client.currentOdometer, 44_700)
+
+        // Fuel entry CRUD & economy stats
+        let f1 = try client.createFuelEntry(
+            NewFuelEntry(
+                vehicleId: vehicle.id,
+                date: "2026-01-01",
+                odometer: 40_000,
+                fuelMilliunits: 12_000,
+                costCents: 4_000,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: nil
+            ),
+            referenceDate: refDate
+        )
+        let f2 = try client.createFuelEntry(
+            NewFuelEntry(
+                vehicleId: vehicle.id,
+                date: "2026-02-01",
+                odometer: 40_300,
+                fuelMilliunits: 10_000,
+                costCents: 3_500,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: nil
+            ),
+            referenceDate: refDate
+        )
+        _ = try client.updateFuelEntry(
+            id: f2.id,
+            input: UpdateFuelEntry(
+                date: "2026-02-01",
+                odometer: 40_300,
+                fuelMilliunits: 10_000,
+                costCents: 3_600,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: "Shell"
+            ),
+            referenceDate: refDate
+        )
+        XCTAssertEqual(client.fuelEntries.count, 2)
+        XCTAssertEqual(client.fuelEconomyStats?.overallEconomyHundredths, 3_000)
+        XCTAssertEqual(client.fuelEconomyStats?.totalCostCents, 7_600)
+
+        // Maintenance rule CRUD & due evaluation
+        let rule = try client.createMaintenanceRule(
+            NewMaintenanceRule(
+                vehicleId: vehicle.id,
+                name: "Oil Change",
+                intervalOdometer: 5_000,
+                intervalDays: 180,
+                lastCompletedDate: "2026-01-01",
+                lastCompletedOdometer: 40_000,
+                notes: nil,
+                notificationsEnabled: true
+            ),
+            referenceDate: refDate
+        )
+        XCTAssertTrue(rule.notificationsEnabled)
+        XCTAssertEqual(client.maintenanceEvaluations.count, 1)
+        XCTAssertEqual(client.maintenanceEvaluations[0].status, .dueSoon)
+        XCTAssertEqual(client.maintenanceEvaluations[0].odometerRemaining, 300)
+
+        _ = try client.updateMaintenanceRule(
+            id: rule.id,
+            input: UpdateMaintenanceRule(
+                name: "Severe Oil Change",
+                intervalOdometer: 4_500,
+                intervalDays: 180,
+                lastCompletedDate: "2026-01-01",
+                lastCompletedOdometer: 40_000,
+                notes: "Winter interval",
+                notificationsEnabled: false
+            ),
+            referenceDate: refDate
+        )
+        XCTAssertFalse(client.maintenanceEvaluations[0].rule.notificationsEnabled)
+        XCTAssertEqual(client.maintenanceEvaluations[0].status, .overdue)
+        XCTAssertEqual(client.maintenanceEvaluations[0].odometerRemaining, -200)
+
+        // Delete operations keep client arrays & stats synchronized.
+        try client.deleteMaintenanceRule(id: rule.id, referenceDate: refDate)
+        XCTAssertTrue(client.maintenanceEvaluations.isEmpty)
+
+        try client.deleteFuelEntry(id: f2.id, referenceDate: refDate)
+        try client.deleteFuelEntry(id: f1.id, referenceDate: refDate)
+        XCTAssertTrue(client.fuelEntries.isEmpty)
+        XCTAssertEqual(client.fuelEconomyStats?.entryCount, 0)
+        XCTAssertNil(client.fuelEconomyStats?.overallEconomyHundredths)
+
+        try client.deleteOdometerEntry(id: odom.id, referenceDate: refDate)
+        XCTAssertTrue(client.odometerEntries.isEmpty)
+        XCTAssertEqual(client.currentOdometer, 40_000)
+
+        try client.deleteServiceRecord(id: service.id, referenceDate: refDate)
+        XCTAssertTrue(client.serviceRecords.isEmpty)
+        XCTAssertNil(client.currentOdometer)
+    }
+
+    func testModificationsCrudBuildCostSummaryAndValidation() throws {
+        let refDate = "2026-04-01"
+        let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
+
+        let wrx = try client.createVehicle(
+            NewVehicle(
+                year: 2022,
+                make: "Subaru",
+                model: "WRX",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "sedan",
+                colorHex: "#2563EB"
+            ),
+            referenceDate: refDate
+        )
+        let miata = try client.createVehicle(
+            NewVehicle(
+                year: 1999,
+                make: "Mazda",
+                model: "MX-5",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "coupe",
+                colorHex: "#DC2626"
+            ),
+            referenceDate: refDate
+        )
+
+        try client.selectVehicle(wrx.id, referenceDate: refDate)
+        XCTAssertTrue(client.modifications.isEmpty)
+        XCTAssertEqual(
+            client.buildCostSummary,
+            BuildCostSummary(totalCostCents: 0, modCount: 0, byCategory: [])
+        )
+
+        let coilovers = try client.createModification(
+            NewModification(
+                vehicleId: wrx.id,
+                partName: "GTWORX Bilstein Cup Kit",
+                brand: "Racecomp Engineering",
+                category: "Suspension",
+                installDate: "2026-02-10",
+                installOdometer: 18_500,
+                costCents: 145_000,
+                notes: "Aligned -1.8 deg front camber",
+                maintenanceRuleId: nil
+            ),
+            referenceDate: refDate
+        )
+        let swayBar = try client.createModification(
+            NewModification(
+                vehicleId: wrx.id,
+                partName: "22mm Rear Sway Bar",
+                brand: "Whiteline",
+                category: "Suspension",
+                installDate: "2026-03-15",
+                installOdometer: 19_200,
+                costCents: 28_500,
+                notes: nil,
+                maintenanceRuleId: nil
+            ),
+            referenceDate: refDate
+        )
+        let intake = try client.createModification(
+            NewModification(
+                vehicleId: wrx.id,
+                partName: "Cold Air Intake",
+                brand: "GrimmSpeed",
+                category: "Engine",
+                installDate: "2026-01-05",
+                installOdometer: 17_800,
+                costCents: 37_900,
+                notes: nil,
+                maintenanceRuleId: nil
+            ),
+            referenceDate: refDate
+        )
+
+        // Chronological order: install_date DESC
+        XCTAssertEqual(client.modifications.map(\.id), [swayBar.id, coilovers.id, intake.id])
+        XCTAssertFalse(coilovers.createdAt.isEmpty)
+        XCTAssertFalse(coilovers.updatedAt.isEmpty)
+
+        // Build cost summary: total and per-category sorted descending by total cost
+        XCTAssertEqual(
+            client.buildCostSummary,
+            BuildCostSummary(
+                totalCostCents: 211_400,
+                modCount: 3,
+                byCategory: [
+                    BuildCategoryCost(category: "Suspension", totalCostCents: 173_500, modCount: 2),
+                    BuildCategoryCost(category: "Engine", totalCostCents: 37_900, modCount: 1),
+                ]
+            )
+        )
+
+        // Updating refreshes ordering, category rollups, and totals.
+        let updatedIntake = try client.updateModification(
+            id: intake.id,
+            input: UpdateModification(
+                partName: "StealthBox Intake + Tune",
+                brand: "GrimmSpeed",
+                category: "Powertrain",
+                installDate: "2026-03-28",
+                installOdometer: 19_600,
+                costCents: 190_000,
+                notes: "Dyno tuned",
+                maintenanceRuleId: intake.maintenanceRuleId
+            ),
+            referenceDate: refDate
+        )
+        XCTAssertEqual(updatedIntake.category, "Powertrain")
+        XCTAssertEqual(client.modifications.map(\.id), [intake.id, swayBar.id, coilovers.id])
+        XCTAssertEqual(
+            client.buildCostSummary,
+            BuildCostSummary(
+                totalCostCents: 363_500,
+                modCount: 3,
+                byCategory: [
+                    BuildCategoryCost(category: "Powertrain", totalCostCents: 190_000, modCount: 1),
+                    BuildCategoryCost(category: "Suspension", totalCostCents: 173_500, modCount: 2),
+                ]
+            )
+        )
+
+        // Category query helper on database directly
+        let suspensionOnly = try client.database.listModificationsByCategory(
+            vehicleId: wrx.id,
+            category: "Suspension"
+        )
+        XCTAssertEqual(suspensionOnly.map(\.id), [swayBar.id, coilovers.id])
+
+        // Validation failures map cleanly to FfiError variants.
+        do {
+            _ = try client.createModification(
+                NewModification(
+                    vehicleId: wrx.id,
+                    partName: "   ",
+                    brand: nil,
+                    category: "Aero",
+                    installDate: "2026-03-20",
+                    installOdometer: nil,
+                    costCents: 5_000,
+                    notes: nil,
+                    maintenanceRuleId: nil
+                ),
+                referenceDate: refDate
+            )
+            XCTFail("Expected FfiError.Validation for blank part_name")
+        } catch let error as FfiError {
+            guard case let .Validation(field, _) = error else {
+                XCTFail("Unexpected FfiError: \(error)")
+                return
+            }
+            XCTAssertEqual(field, "part_name")
+        }
+
+        do {
+            _ = try client.createModification(
+                NewModification(
+                    vehicleId: wrx.id,
+                    partName: "Lip Spoiler",
+                    brand: nil,
+                    category: "Aero",
+                    installDate: "03/20/2026",
+                    installOdometer: nil,
+                    costCents: 5_000,
+                    notes: nil,
+                    maintenanceRuleId: nil
+                ),
+                referenceDate: refDate
+            )
+            XCTFail("Expected FfiError.InvalidDate")
+        } catch let error as FfiError {
+            XCTAssertEqual(error, .InvalidDate(value: "03/20/2026"))
+        }
+
+        do {
+            _ = try client.createModification(
+                NewModification(
+                    vehicleId: wrx.id,
+                    partName: "Lip Spoiler",
+                    brand: nil,
+                    category: "Aero",
+                    installDate: "2026-03-20",
+                    installOdometer: nil,
+                    costCents: -100,
+                    notes: nil,
+                    maintenanceRuleId: nil
+                ),
+                referenceDate: refDate
+            )
+            XCTFail("Expected FfiError.NegativeValue")
+        } catch let error as FfiError {
+            XCTAssertEqual(error, .NegativeValue(field: "cost_cents", value: -100))
+        }
+
+        // Switching to Miata clears WRX mods/summary.
+        try client.selectVehicle(miata.id, referenceDate: refDate)
+        XCTAssertTrue(client.modifications.isEmpty)
+        XCTAssertEqual(
+            client.buildCostSummary,
+            BuildCostSummary(totalCostCents: 0, modCount: 0, byCategory: [])
+        )
+
+        // Switching back restores WRX mods; deleting one updates summary.
+        try client.selectVehicle(wrx.id, referenceDate: refDate)
+        try client.deleteModification(id: swayBar.id, referenceDate: refDate)
+        XCTAssertEqual(client.modifications.map(\.id), [intake.id, coilovers.id])
+        XCTAssertEqual(client.buildCostSummary?.totalCostCents, 335_000)
+        XCTAssertEqual(client.buildCostSummary?.modCount, 2)
+
+        // Deleting WRX cascades to its modifications and clears state when no vehicle remains after deleting Miata.
+        try client.deleteVehicle(id: wrx.id, referenceDate: refDate)
+        XCTAssertEqual(client.selectedVehicleId, miata.id)
+        try client.deleteVehicle(id: miata.id, referenceDate: refDate)
+        XCTAssertNil(client.selectedVehicleId)
+        XCTAssertTrue(client.modifications.isEmpty)
+        XCTAssertNil(client.buildCostSummary)
+    }
+
+    func testCreateModificationWithLinkedMaintenanceRuleAndUnlink() throws {
+        let refDate = "2026-04-01"
+        let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
+
+        let wrx = try client.createVehicle(
+            NewVehicle(
+                year: 2022,
+                make: "Subaru",
+                model: "WRX",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: OpenDiffClient.defaultVehicleIcon,
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            referenceDate: refDate
+        )
+        _ = try client.createOdometerEntry(
+            NewOdometerEntry(vehicleId: wrx.id, date: "2026-04-01", odometer: 24_600, notes: nil),
+            referenceDate: refDate
+        )
+
+        let linked = try client.createModificationWithRule(
+            NewModification(
+                vehicleId: wrx.id,
+                partName: "Stainless Steel Brake Lines",
+                brand: "Goodridge",
+                category: "Brakes",
+                installDate: "2026-03-01",
+                installOdometer: 20_000,
+                costCents: 16_500,
+                notes: nil,
+                maintenanceRuleId: nil
+            ),
+            linkedRule: NewLinkedMaintenanceRule(
+                serviceType: "Brake Fluid Flush",
+                intervalMiles: 5_000,
+                intervalMonths: 12,
+                notes: "Motul RBF600"
+            ),
+            referenceDate: refDate
+        )
+
+        let rule = try XCTUnwrap(linked.maintenanceRule)
+        XCTAssertEqual(linked.modification.maintenanceRuleId, rule.id)
+        XCTAssertEqual(rule.name, "Brake Fluid Flush")
+        XCTAssertEqual(rule.intervalOdometer, 5_000)
+        XCTAssertEqual(rule.intervalDays, 360)
+        XCTAssertEqual(rule.lastCompletedDate, "2026-03-01")
+        XCTAssertEqual(rule.lastCompletedOdometer, 20_000)
+        XCTAssertTrue(rule.notificationsEnabled)
+
+        XCTAssertEqual(client.modifications.count, 1)
+        XCTAssertEqual(client.modifications[0].maintenanceRuleId, rule.id)
+        XCTAssertEqual(client.maintenanceEvaluations.count, 1)
+        XCTAssertEqual(client.maintenanceEvaluations[0].rule.id, rule.id)
+        XCTAssertEqual(client.maintenanceEvaluations[0].status, .dueSoon)
+        XCTAssertEqual(client.maintenanceEvaluations[0].odometerRemaining, 400)
+
+        // Crossing 25,000 mi transitions linked rule to overdue.
+        _ = try client.createOdometerEntry(
+            NewOdometerEntry(vehicleId: wrx.id, date: "2026-04-15", odometer: 25_200, notes: nil),
+            referenceDate: refDate
+        )
+        XCTAssertEqual(client.maintenanceEvaluations[0].status, .overdue)
+        XCTAssertEqual(client.maintenanceEvaluations[0].odometerRemaining, -200)
+
+        // Validation error rolls back atomically.
+        XCTAssertThrowsError(
+            try client.createModificationWithRule(
+                NewModification(
+                    vehicleId: wrx.id,
+                    partName: "Oil Cooler",
+                    brand: nil,
+                    category: "Engine",
+                    installDate: "2026-04-10",
+                    installOdometer: 25_100,
+                    costCents: 42_000,
+                    notes: nil,
+                    maintenanceRuleId: nil
+                ),
+                linkedRule: NewLinkedMaintenanceRule(
+                    serviceType: nil,
+                    intervalMiles: nil,
+                    intervalMonths: nil,
+                    notes: nil
+                ),
+                referenceDate: refDate
+            )
+        )
+        XCTAssertEqual(client.modifications.count, 1)
+        XCTAssertEqual(client.maintenanceEvaluations.count, 1)
+
+        // Deleting the maintenance rule unlinks the modification via ON DELETE SET NULL.
+        try client.deleteMaintenanceRule(id: rule.id, referenceDate: refDate)
+        XCTAssertTrue(client.maintenanceEvaluations.isEmpty)
+        XCTAssertEqual(client.modifications.count, 1)
+        XCTAssertNil(client.modifications[0].maintenanceRuleId)
+    }
+
+    func testCsvImportUpdatesClientStateAndErrorFormatting() throws {
+        let tempDir = try makeTempDirectory()
+        let csvURL = tempDir.appendingPathComponent("lubelogger-odometer.csv")
+        let csvBody = """
+        Date,Odometer,Notes
+        03/05/2026,"45,100",Spring check
+        """
+        try csvBody.write(to: csvURL, atomically: true, encoding: .utf8)
+
+        let client = try OpenDiffClient.openInMemory(referenceDate: "2026-03-10")
+        let vehicle = try client.createVehicle(
+            NewVehicle(
+                year: 2022,
+                make: "Ford",
+                model: "Bronco",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "suv",
+                colorHex: "#EA580C"
+            ),
+            referenceDate: "2026-03-10"
+        )
+
+        let fileSummary = try client.importLubeLoggerCsvFile(
+            vehicleId: vehicle.id,
+            path: fileSystemPath(for: csvURL),
+            kindOverride: nil,
+            referenceDate: "2026-03-10"
+        )
+        XCTAssertEqual(fileSummary.kind, .odometer)
+        XCTAssertEqual(fileSummary.importedCount, 1)
+        XCTAssertEqual(fileSummary.skippedDuplicates, 0)
+        XCTAssertEqual(client.lastImportSummary, fileSummary)
+        XCTAssertEqual(client.odometerEntries.count, 1)
+        XCTAssertEqual(client.currentOdometer, 45_100)
+
+        let duplicateBytesSummary = try client.importLubeLoggerCsv(
+            vehicleId: vehicle.id,
+            csvData: Data(csvBody.utf8),
+            kindOverride: .odometer,
+            referenceDate: "2026-03-10"
+        )
+        XCTAssertEqual(duplicateBytesSummary.importedCount, 0)
+        XCTAssertEqual(duplicateBytesSummary.skippedDuplicates, 1)
+        XCTAssertEqual(client.lastImportSummary, duplicateBytesSummary)
+
+        // Verify FfiError human-readable formatting across surfaced errors and variants.
+        do {
+            _ = try client.createServiceRecord(
+                NewServiceRecord(
+                    vehicleId: vehicle.id,
+                    date: "03/05/2026",
+                    odometer: 45_200,
+                    description: "Alignment",
+                    costCents: 12_000,
+                    category: nil,
+                    notes: nil,
+                    kind: .service
+                ),
+                referenceDate: "2026-03-10"
+            )
+            XCTFail("Expected InvalidDate error")
+        } catch {
+            XCTAssertEqual(
+                client.describeError(error),
+                "Invalid date '03/05/2026'. Expected YYYY-MM-DD format."
+            )
+        }
+
+        XCTAssertEqual(
+            OpenDiffClient.describeError(FfiError.Database(message: "disk I/O")),
+            "Database error: disk I/O"
+        )
+        XCTAssertEqual(
+            OpenDiffClient.describeError(FfiError.Io(message: "missing file")),
+            "File error: missing file"
+        )
+        XCTAssertEqual(
+            OpenDiffClient.describeError(FfiError.Csv(message: "empty header")),
+            "CSV format error: empty header"
+        )
+        XCTAssertEqual(
+            OpenDiffClient.describeError(FfiError.CsvImport(row: 3, message: "bad cost")),
+            "CSV import failed at row 3: bad cost"
+        )
+        XCTAssertEqual(
+            OpenDiffClient.describeError(FfiError.NegativeValue(field: "cost_cents", value: -10)),
+            "Negative value (-10) is not allowed for cost_cents."
+        )
+        XCTAssertEqual(
+            OpenDiffClient.describeError(FfiError.Validation(field: "year", message: "out of range")),
+            "Invalid year: out of range"
+        )
+        XCTAssertEqual(
+            OpenDiffClient.describeError(FfiError.NotFound(entity: "Vehicle", id: 42)),
+            "Vehicle #42 was not found."
+        )
+        XCTAssertEqual(
+            OpenDiffClient.describeError(FfiError.UnsupportedSchemaVersion(version: 9, maxSupported: 3)),
+            "Database schema v9 is newer than supported v3."
+        )
+        XCTAssertEqual(
+            OpenDiffClient.describeError(FfiError.LockPoisoned(message: "mutex poisoned")),
+            "Database lock error: mutex poisoned"
+        )
+    }
+
+    func testParseFuelReceiptOverFfiAndClientPersistence() throws {
+        // Pump LCD display with 9/10 pricing, date, and odometer
+        let pumpText = """
+        SALE $ 48.72
+        GALLONS 13.924
+        PRICE/GAL $3.49 9/10
+        DATE 03/15/2026
+        ODO 45,120
+        """
+        let parsedPump = parseFuelReceipt(rawText: pumpText)
+        XCTAssertEqual(
+            parsedPump,
+            ParsedFuelReceipt(
+                totalCostCents: 4_872,
+                volumeMilliunits: 13_924,
+                unitPriceMilliunits: 3_499,
+                odometer: 45_120,
+                date: "2026-03-15",
+                mathConsistent: true
+            )
+        )
+        XCTAssertEqual(OpenDiffClient.parseFuelReceipt(pumpText), parsedPump)
+
+        // Thermal receipt with subtotal/tax/total and @ inline qty/price
+        let receiptText = """
+        SHELL STATION #412
+        DATE 2026-03-22
+        UNLEADED 11.500 GAL @ $3.899
+        SUBTOTAL $44.84
+        TAX $0.00
+        TOTAL $44.84
+        ODO 88450
+        """
+        let parsedReceipt = OpenDiffClient.parseFuelReceipt(receiptText)
+        XCTAssertEqual(parsedReceipt.totalCostCents, 4_484)
+        XCTAssertEqual(parsedReceipt.volumeMilliunits, 11_500)
+        XCTAssertEqual(parsedReceipt.unitPriceMilliunits, 3_899)
+        XCTAssertEqual(parsedReceipt.odometer, 88_450)
+        XCTAssertEqual(parsedReceipt.date, "2026-03-22")
+        XCTAssertEqual(parsedReceipt.mathConsistent, true)
+
+        // Math mismatch (> 2 cents difference)
+        let mismatch = OpenDiffClient.parseFuelReceipt("TOTAL $55.00\nGAL 12.000\nPRICE/GAL $3.500")
+        XCTAssertEqual(mismatch.totalCostCents, 5_500)
+        XCTAssertEqual(mismatch.volumeMilliunits, 12_000)
+        XCTAssertEqual(mismatch.unitPriceMilliunits, 3_500)
+        XCTAssertEqual(mismatch.mathConsistent, false)
+
+        // Partial 2-field extraction infers the 3rd field and leaves mathConsistent nil
+        let inferred = OpenDiffClient.parseFuelReceipt("SALE $35.00\nPRICE/GAL $3.500")
+        XCTAssertEqual(inferred.volumeMilliunits, 10_000)
+        XCTAssertNil(inferred.mathConsistent)
+
+        // Verify float-free pre-fill round-trip into OpenDiffClient
+        let client = try OpenDiffClient.openInMemory(referenceDate: "2026-03-22")
+        let car = try client.createVehicle(
+            NewVehicle(
+                year: 2022,
+                make: "Subaru",
+                model: "WRX",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: OpenDiffClient.defaultVehicleIcon,
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            referenceDate: "2026-03-22"
+        )
+        let formattedCost = Formatting.editableDollars(fromCents: parsedPump.totalCostCents!)
+        let formattedFuel = Formatting.milliunits(parsedPump.volumeMilliunits!)
+        XCTAssertEqual(formattedCost, "48.72")
+        XCTAssertEqual(formattedFuel, "13.924")
+
+        let saved = try client.createFuelEntry(
+            NewFuelEntry(
+                vehicleId: car.id,
+                date: parsedPump.date!,
+                odometer: parsedPump.odometer!,
+                fuelMilliunits: Formatting.parseDecimalToMilliunits(formattedFuel)!,
+                costCents: Formatting.parseCurrencyToCents(formattedCost)!,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: "Scanned pump"
+            ),
+            referenceDate: "2026-03-22"
+        )
+        XCTAssertEqual(saved.costCents, 4_872)
+        XCTAssertEqual(saved.fuelMilliunits, 13_924)
+        XCTAssertEqual(client.currentOdometer, 45_120)
+    }
+
+    func testExportVehicleMarkdownAndJsonOverFfi() throws {
+        let refDate = "2026-04-01"
+        let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
+        let car = try client.createVehicle(
+            NewVehicle(
+                year: 2022,
+                make: "Subaru",
+                model: "WRX",
+                licensePlate: "WRX-22",
+                vin: nil,
+                notes: nil,
+                icon: "sedan",
+                colorHex: "#2563EB"
+            ),
+            referenceDate: refDate
+        )
+
+        _ = try client.createServiceRecord(
+            NewServiceRecord(
+                vehicleId: car.id,
+                date: "2026-02-01",
+                odometer: 18_500,
+                description: "Transmission Fluid",
+                costCents: 14_500,
+                category: "Drivetrain",
+                notes: nil,
+                kind: .service
+            ),
+            referenceDate: refDate
+        )
+        _ = try client.createFuelEntry(
+            NewFuelEntry(
+                vehicleId: car.id,
+                date: "2026-02-10",
+                odometer: 18_600,
+                fuelMilliunits: 12_000,
+                costCents: 4_500,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: nil
+            ),
+            referenceDate: refDate
+        )
+        _ = try client.createFuelEntry(
+            NewFuelEntry(
+                vehicleId: car.id,
+                date: "2026-02-20",
+                odometer: 18_900,
+                fuelMilliunits: 10_000,
+                costCents: 3_800,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: nil
+            ),
+            referenceDate: refDate
+        )
+        _ = try client.createMaintenanceRule(
+            NewMaintenanceRule(
+                vehicleId: car.id,
+                name: "Engine Oil",
+                intervalOdometer: 3_000,
+                intervalDays: 180,
+                lastCompletedDate: "2026-02-01",
+                lastCompletedOdometer: 18_500,
+                notes: nil,
+                notificationsEnabled: true
+            ),
+            referenceDate: refDate
+        )
+        _ = try client.createModification(
+            NewModification(
+                vehicleId: car.id,
+                partName: "Rear Sway Bar",
+                brand: "Whiteline",
+                category: "Suspension",
+                installDate: "2026-03-01",
+                installOdometer: 18_950,
+                costCents: 28_500,
+                notes: nil,
+                maintenanceRuleId: nil
+            ),
+            referenceDate: refDate
+        )
+
+        let markdown = try client.exportVehicleMarkdown(vehicleId: car.id)
+        XCTAssertTrue(markdown.contains("# Vehicle Build & Service Sheet: 2022 Subaru WRX"))
+        XCTAssertTrue(markdown.contains("- **Latest Odometer:** 18,950 mi"))
+        XCTAssertTrue(markdown.contains("- **Overall Economy:** 30.00 MPG"))
+        XCTAssertTrue(markdown.contains("Engine Oil"))
+        XCTAssertTrue(markdown.contains("Transmission Fluid"))
+        XCTAssertTrue(markdown.contains("Rear Sway Bar"))
+        XCTAssertTrue(markdown.contains("$285.00"))
+
+        let json = try client.exportVehicleJson(vehicleId: car.id)
+        let object = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+        XCTAssertNotNil(object)
+        XCTAssertEqual((object?["service_records"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual((object?["modifications"] as? [[String: Any]])?.count, 1)
+
+        XCTAssertThrowsError(try client.exportVehicleMarkdown(vehicleId: 999_999)) { error in
+            XCTAssertEqual(error as? FfiError, .NotFound(entity: "Vehicle", id: 999_999))
+        }
+        XCTAssertEqual(
+            OpenDiffClient.describeError(FfiError.Json(message: "encode failed")),
+            "JSON export error: encode failed"
+        )
+    }
+
+    func testExportVehiclePdfOverFfi() throws {
+        let refDate = "2026-04-01"
+        let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
+        let car = try client.createVehicle(
+            NewVehicle(
+                year: 2022,
+                make: "Subaru",
+                model: "WRX",
+                licensePlate: "WRX-22",
+                vin: nil,
+                notes: nil,
+                icon: OpenDiffClient.defaultVehicleIcon,
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            referenceDate: refDate
+        )
+
+        _ = try client.createServiceRecord(
+            NewServiceRecord(
+                vehicleId: car.id,
+                date: "2026-02-01",
+                odometer: 18_500,
+                description: "Transmission Fluid",
+                costCents: 14_500,
+                category: "Drivetrain",
+                notes: nil,
+                kind: .service
+            ),
+            referenceDate: refDate
+        )
+        _ = try client.createModification(
+            NewModification(
+                vehicleId: car.id,
+                partName: "Rear Sway Bar",
+                brand: "Whiteline",
+                category: "Suspension",
+                installDate: "2026-03-01",
+                installOdometer: 18_950,
+                costCents: 28_500,
+                notes: nil,
+                maintenanceRuleId: nil
+            ),
+            referenceDate: refDate
+        )
+
+        let pdfData = try client.exportVehiclePdf(vehicleId: car.id)
+        XCTAssertFalse(pdfData.isEmpty)
+        XCTAssertEqual(String(decoding: pdfData.prefix(9), as: UTF8.self), "%PDF-1.4\n")
+        let pdfText = String(decoding: pdfData, as: UTF8.self)
+        XCTAssertTrue(pdfText.contains("%%EOF"))
+        XCTAssertTrue(pdfText.contains("2022 Subaru WRX"))
+        XCTAssertTrue(pdfText.contains("Rear Sway Bar"))
+
+        XCTAssertThrowsError(try client.exportVehiclePdf(vehicleId: 999_999)) { error in
+            XCTAssertEqual(error as? FfiError, .NotFound(entity: "Vehicle", id: 999_999))
+        }
+    }
+
+    func testGlobalOdometerPropagationFromModificationsAndMaintenanceEvaluation() throws {
+        let refDate = "2026-04-01"
+        let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
+        let car = try client.createVehicle(
+            NewVehicle(
+                year: 2020,
+                make: "Toyota",
+                model: "Tacoma",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "truck",
+                colorHex: "#64748B"
+            ),
+            referenceDate: refDate
+        )
+
+        _ = try client.createFuelEntry(
+            NewFuelEntry(
+                vehicleId: car.id,
+                date: "2026-03-01",
+                odometer: 50_000,
+                fuelMilliunits: 14_000,
+                costCents: 4_900,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: nil
+            ),
+            referenceDate: refDate
+        )
+        _ = try client.createMaintenanceRule(
+            NewMaintenanceRule(
+                vehicleId: car.id,
+                name: "Diff Fluid",
+                intervalOdometer: 30_000,
+                intervalDays: nil,
+                lastCompletedDate: "2026-03-01",
+                lastCompletedOdometer: 50_000,
+                notes: nil,
+                notificationsEnabled: true
+            ),
+            referenceDate: refDate
+        )
+
+        XCTAssertEqual(client.currentOdometer, 50_000)
+        XCTAssertEqual(client.maintenanceEvaluations.first?.status, .ok)
+
+        let mod = try client.createModification(
+            NewModification(
+                vehicleId: car.id,
+                partName: "Rear Locker Cover",
+                brand: "ARB",
+                category: "Drivetrain",
+                installDate: "2026-03-15",
+                installOdometer: 100_000,
+                costCents: 35_000,
+                notes: nil,
+                maintenanceRuleId: nil
+            ),
+            referenceDate: refDate
+        )
+        XCTAssertEqual(client.currentOdometer, 100_000)
+        XCTAssertEqual(client.maintenanceEvaluations.first?.status, .overdue)
+        XCTAssertEqual(client.maintenanceEvaluations.first?.odometerRemaining, -20_000)
+
+        _ = try client.updateModification(
+            id: mod.id,
+            input: UpdateModification(
+                partName: mod.partName,
+                brand: mod.brand,
+                category: mod.category,
+                installDate: mod.installDate,
+                installOdometer: 52_000,
+                costCents: mod.costCents,
+                notes: nil,
+                maintenanceRuleId: nil
+            ),
+            referenceDate: refDate
+        )
+        XCTAssertEqual(client.currentOdometer, 52_000)
+        XCTAssertEqual(client.maintenanceEvaluations.first?.status, .ok)
+        XCTAssertEqual(client.maintenanceEvaluations.first?.odometerRemaining, 28_000)
+
+        try client.deleteModification(id: mod.id, referenceDate: refDate)
+        XCTAssertEqual(client.currentOdometer, 50_000)
+    }
+
+    func testSpatialOcrBlocksAndEffectiveUnitPriceOverFfi() {
+        let blocks = [
+            OcrTextBlock(text: "CAR WASH $9.99", xMilli: 80, yMilli: 900, widthMilli: 700, heightMilli: 24, confidenceMilli: 920),
+            OcrTextBlock(text: "THIS SALE", xMilli: 140, yMilli: 780, widthMilli: 240, heightMilli: 28, confidenceMilli: 970),
+            OcrTextBlock(text: "$", xMilli: 140, yMilli: 670, widthMilli: 40, heightMilli: 95, confidenceMilli: 990),
+            OcrTextBlock(text: "48.72", xMilli: 195, yMilli: 670, widthMilli: 260, heightMilli: 95, confidenceMilli: 990),
+            OcrTextBlock(text: "GALLONS", xMilli: 140, yMilli: 605, widthMilli: 220, heightMilli: 25, confidenceMilli: 970),
+            OcrTextBlock(text: "13.924", xMilli: 140, yMilli: 500, widthMilli: 300, heightMilli: 95, confidenceMilli: 990),
+            OcrTextBlock(text: "87 $3.19 9/10", xMilli: 60, yMilli: 210, widthMilli: 180, heightMilli: 32, confidenceMilli: 950),
+            OcrTextBlock(text: "89 $3.49 9/10", xMilli: 280, yMilli: 210, widthMilli: 180, heightMilli: 32, confidenceMilli: 950),
+            OcrTextBlock(text: "93 $3.89 9/10", xMilli: 500, yMilli: 210, widthMilli: 180, heightMilli: 32, confidenceMilli: 950)
+        ]
+
+        let parsed = OpenDiffClient.parseFuelReceiptBlocks(blocks)
+        XCTAssertEqual(parsed.totalCostCents, 4_872)
+        XCTAssertEqual(parsed.volumeMilliunits, 13_924)
+        XCTAssertEqual(parsed.unitPriceMilliunits, 3_499)
+        XCTAssertEqual(parsed.mathConsistent, true)
+
+        XCTAssertEqual(
+            OpenDiffClient.effectiveUnitPriceMilliunits(totalCostCents: 4_874, volumeMilliunits: 12_500),
+            3_899
+        )
+    }
+
+    func testUnifiedCsvLubeLoggerExportRoundTripAndJsonRestore() throws {
+        let refDate = "2026-04-01"
+        let source = try OpenDiffClient.openInMemory(referenceDate: refDate)
+        let car = try source.createVehicle(
+            NewVehicle(
+                year: 2023,
+                make: "Mazda",
+                model: "MX-5",
+                licensePlate: "ND2-RF",
+                vin: "JM1NDAL7XP0123456",
+                notes: "Weekend roadster",
+                icon: "coupe",
+                colorHex: "#EAE4D7"
+            ),
+            referenceDate: refDate
+        )
+
+        _ = try source.createOdometerEntry(
+            NewOdometerEntry(vehicleId: car.id, date: "2026-01-05", odometer: 12_000, notes: "Baseline"),
+            referenceDate: refDate
+        )
+        _ = try source.createServiceRecord(
+            NewServiceRecord(
+                vehicleId: car.id,
+                date: "2026-01-10",
+                odometer: 12_200,
+                description: "Engine Oil",
+                costCents: 8_950,
+                category: "Maintenance",
+                notes: "0W-20",
+                kind: .service
+            ),
+            referenceDate: refDate
+        )
+        _ = try source.createServiceRecord(
+            NewServiceRecord(
+                vehicleId: car.id,
+                date: "2026-01-15",
+                odometer: 12_350,
+                description: "Alternator Replacement",
+                costCents: 64_000,
+                category: "Electrical",
+                notes: "OEM remanufactured",
+                kind: .repair
+            ),
+            referenceDate: refDate
+        )
+        _ = try source.createFuelEntry(
+            NewFuelEntry(
+                vehicleId: car.id,
+                date: "2026-01-20",
+                odometer: 12_500,
+                fuelMilliunits: 10_250,
+                costCents: 4_120,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: "Shell 93"
+            ),
+            referenceDate: refDate
+        )
+        let linkedMod = try source.createModificationWithRule(
+            NewModification(
+                vehicleId: car.id,
+                partName: "Good-Win Race Single",
+                brand: "Good-Win Racing",
+                category: "Exhaust",
+                installDate: "2026-02-01",
+                installOdometer: 12_800,
+                costCents: 54_900,
+                notes: "Stainless muffler",
+                maintenanceRuleId: nil
+            ),
+            linkedRule: NewLinkedMaintenanceRule(
+                serviceType: "Exhaust Hanger Check",
+                intervalMiles: 5_000,
+                intervalMonths: 12,
+                notes: nil
+            ),
+            referenceDate: refDate
+        )
+
+        let unifiedCsv = try source.exportVehicleUnifiedCsv(vehicleId: car.id)
+        XCTAssertTrue(unifiedCsv.contains("record_type,id,date,odometer,title_or_description,brand,category,cost_usd,cost_cents,fuel_units,fuel_milliunits,is_full_tank,missed_fill_up,maintenance_rule_id,notes"))
+        XCTAssertTrue(unifiedCsv.contains("mod,\(linkedMod.modification.id),2026-02-01,12800,Good-Win Race Single"))
+        XCTAssertTrue(unifiedCsv.contains("549.00"))
+        XCTAssertTrue(unifiedCsv.contains("10.250"))
+
+        let lubeExports = try source.exportLubeLoggerCsvs(vehicleId: car.id)
+        XCTAssertTrue(lubeExports.fuelCsv.contains("Date,Odometer,FuelConsumed,Cost,IsFillToFull,MissedFuelUp,Notes"))
+        XCTAssertTrue(lubeExports.serviceCsv.contains("Date,Odometer,Description,Cost,Category,Notes"))
+        XCTAssertTrue(lubeExports.serviceCsv.contains("Engine Oil"))
+        XCTAssertFalse(lubeExports.serviceCsv.contains("Alternator Replacement"))
+        XCTAssertTrue(lubeExports.repairsCsv.contains("Date,Odometer,Description,Cost,Category,Notes"))
+        XCTAssertTrue(lubeExports.repairsCsv.contains("Alternator Replacement"))
+        XCTAssertFalse(lubeExports.repairsCsv.contains("Engine Oil"))
+        XCTAssertTrue(lubeExports.upgradesCsv.contains("Date,Odometer,Description,Brand,Category,Cost,Notes"))
+        XCTAssertTrue(lubeExports.odometerCsv.contains("Date,Odometer,Notes"))
+
+        // Round-trip all 5 LubeLogger CSVs into a fresh vehicle
+        let csvDest = try OpenDiffClient.openInMemory(referenceDate: refDate)
+        let clone = try csvDest.createVehicle(
+            NewVehicle(
+                year: 2023,
+                make: "Mazda",
+                model: "MX-5",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "coupe",
+                colorHex: "#EAE4D7"
+            ),
+            referenceDate: refDate
+        )
+        let fuelSummary = try csvDest.importLubeLoggerCsv(
+            vehicleId: clone.id,
+            csvData: Data(lubeExports.fuelCsv.utf8),
+            kindOverride: .fuel,
+            referenceDate: refDate
+        )
+        let serviceSummary = try csvDest.importLubeLoggerCsv(
+            vehicleId: clone.id,
+            csvData: Data(lubeExports.serviceCsv.utf8),
+            kindOverride: .service,
+            referenceDate: refDate
+        )
+        let repairSummary = try csvDest.importLubeLoggerCsv(
+            vehicleId: clone.id,
+            csvData: Data(lubeExports.repairsCsv.utf8),
+            kindOverride: .repair,
+            referenceDate: refDate
+        )
+        let upgradeSummary = try csvDest.importLubeLoggerCsv(
+            vehicleId: clone.id,
+            csvData: Data(lubeExports.upgradesCsv.utf8),
+            kindOverride: .upgrade,
+            referenceDate: refDate
+        )
+        let odometerSummary = try csvDest.importLubeLoggerCsv(
+            vehicleId: clone.id,
+            csvData: Data(lubeExports.odometerCsv.utf8),
+            kindOverride: .odometer,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(fuelSummary.importedCount, 1)
+        XCTAssertEqual(serviceSummary.importedCount, 1)
+        XCTAssertEqual(repairSummary.kind, .repair)
+        XCTAssertEqual(repairSummary.importedCount, 1)
+        XCTAssertEqual(upgradeSummary.kind, .upgrade)
+        XCTAssertEqual(upgradeSummary.importedCount, 1)
+        XCTAssertEqual(odometerSummary.importedCount, 1)
+        XCTAssertEqual(csvDest.serviceRecords.first(where: { $0.description == "Engine Oil" })?.kind, .service)
+        XCTAssertEqual(csvDest.serviceRecords.first(where: { $0.description == "Alternator Replacement" })?.kind, .repair)
+        XCTAssertEqual(csvDest.modifications.first?.partName, "Good-Win Race Single")
+        XCTAssertEqual(csvDest.modifications.first?.brand, "Good-Win Racing")
+        XCTAssertEqual(csvDest.modifications.first?.category, "Exhaust")
+
+        // JSON backup restore + duplicate-safe second pass
+        let jsonBackup = try source.exportVehicleJson(vehicleId: car.id)
+        let restoreClient = try OpenDiffClient.openInMemory(referenceDate: refDate)
+        let firstRestore = try restoreClient.importVehicleJson(jsonBackup, referenceDate: refDate)
+        XCTAssertTrue(firstRestore.createdVehicle)
+        XCTAssertEqual(restoreClient.selectedVehicle?.icon, "coupe")
+        XCTAssertEqual(restoreClient.selectedVehicle?.colorHex, "#EAE4D7")
+        XCTAssertEqual(firstRestore.importedServiceRecords, 2)
+        XCTAssertEqual(firstRestore.importedOdometerEntries, 1)
+        XCTAssertEqual(firstRestore.importedFuelEntries, 1)
+        XCTAssertEqual(firstRestore.importedMaintenanceRules, 1)
+        XCTAssertEqual(firstRestore.importedModifications, 1)
+        XCTAssertEqual(firstRestore.skippedDuplicates, 0)
+        XCTAssertEqual(restoreClient.serviceRecords.first(where: { $0.description == "Engine Oil" })?.kind, .service)
+        XCTAssertEqual(restoreClient.serviceRecords.first(where: { $0.description == "Alternator Replacement" })?.kind, .repair)
+        XCTAssertEqual(restoreClient.currentOdometer, 12_800)
+        XCTAssertNotNil(restoreClient.modifications.first?.maintenanceRuleId)
+
+        let secondRestore = try restoreClient.importVehicleJson(jsonBackup, referenceDate: refDate)
+        XCTAssertFalse(secondRestore.createdVehicle)
+        XCTAssertEqual(secondRestore.vehicleId, firstRestore.vehicleId)
+        XCTAssertEqual(secondRestore.importedModifications, 0)
+        XCTAssertEqual(secondRestore.skippedDuplicates, 6)
+    }
+
+    func testOptionalFuelOdometerAndBezelDollarOcrOverFfi() throws {
+        let refDate = "2026-04-15"
+        let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
+        XCTAssertEqual(currentSchemaVersion(), 7)
+        XCTAssertEqual(client.pragmaStatus?.userVersion, 7)
+
+        let car = try client.createVehicle(
+            NewVehicle(
+                year: 2022,
+                make: "Subaru",
+                model: "WRX",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: OpenDiffClient.defaultVehicleIcon,
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            referenceDate: refDate
+        )
+
+        // Create fuel entry without odometer (e.g. gas pump scan)
+        let f1 = try client.createFuelEntry(
+            NewFuelEntry(
+                vehicleId: car.id,
+                date: "2026-04-10",
+                odometer: nil,
+                fuelMilliunits: 23_683,
+                costCents: 4_000,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: "Bezel scan"
+            ),
+            referenceDate: refDate
+        )
+        XCTAssertNil(f1.odometer)
+        XCTAssertNil(client.currentOdometer)
+        XCTAssertEqual(client.fuelEconomyStats?.entryCount, 1)
+        XCTAssertEqual(client.fuelEconomyStats?.totalCostCents, 4_000)
+
+        // Edit fuel entry to add odometer, verify odometer propagates
+        let f1Updated = try client.updateFuelEntry(
+            id: f1.id,
+            input: UpdateFuelEntry(
+                date: "2026-04-10",
+                odometer: 45_200,
+                fuelMilliunits: 23_683,
+                costCents: 4_000,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: "Added odometer"
+            ),
+            referenceDate: refDate
+        )
+        XCTAssertEqual(f1Updated.odometer, 45_200)
+        XCTAssertEqual(client.currentOdometer, 45_200)
+
+        // Wide bezel $ + stacked dual-register layout without PPG
+        let bezelBlocks = [
+            OcrTextBlock(text: "$", xMilli: 70, yMilli: 755, widthMilli: 45, heightMilli: 110, confidenceMilli: 960),
+            OcrTextBlock(text: "40.00", xMilli: 410, yMilli: 740, widthMilli: 340, heightMilli: 120, confidenceMilli: 990),
+            OcrTextBlock(text: "THIS SALE", xMilli: 160, yMilli: 670, widthMilli: 390, heightMilli: 34, confidenceMilli: 970),
+            OcrTextBlock(text: "23.683", xMilli: 400, yMilli: 500, widthMilli: 350, heightMilli: 118, confidenceMilli: 990),
+            OcrTextBlock(text: "GALLONS", xMilli: 165, yMilli: 435, widthMilli: 370, heightMilli: 34, confidenceMilli: 970),
+        ]
+        let parsed = OpenDiffClient.parseFuelReceiptBlocks(bezelBlocks)
+        XCTAssertEqual(parsed.totalCostCents, 4_000)
+        XCTAssertEqual(parsed.volumeMilliunits, 23_683)
+        XCTAssertNil(parsed.unitPriceMilliunits)
+        XCTAssertNil(parsed.mathConsistent)
+    }
+
+    func testSnapshotApisAndNotFoundOverFfi() throws {
+        let refDate = "2026-04-15"
+        let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
+
+        let emptyBootstrap = try client.database.getAppSnapshotAsOf(
+            activeVehicleId: nil,
+            referenceDate: refDate
+        )
+        XCTAssertTrue(emptyBootstrap.vehicles.isEmpty)
+        XCTAssertNil(emptyBootstrap.activeSnapshot)
+
+        let car = try client.createVehicle(
+            NewVehicle(
+                year: 2021,
+                make: "Subaru",
+                model: "Outback",
+                licensePlate: "OBK-21",
+                vin: nil,
+                notes: nil,
+                icon: "suv",
+                colorHex: "#15803D"
+            ),
+            referenceDate: refDate
+        )
+        let mower = try client.createVehicle(
+            NewVehicle(
+                year: nil,
+                make: "Honda",
+                model: "HRX217",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "push_mower",
+                colorHex: "#DC2626"
+            ),
+            referenceDate: refDate
+        )
+
+        try client.selectVehicle(car.id, referenceDate: refDate)
+        _ = try client.createOdometerEntry(
+            NewOdometerEntry(vehicleId: car.id, date: "2026-04-01", odometer: 41_200, notes: nil),
+            referenceDate: refDate
+        )
+        _ = try client.createServiceRecord(
+            NewServiceRecord(
+                vehicleId: car.id,
+                date: "2026-04-02",
+                odometer: 41_200,
+                description: "Tire Rotation",
+                costCents: 4_500,
+                category: "Maintenance",
+                notes: nil,
+                kind: .service
+            ),
+            referenceDate: refDate
+        )
+        _ = try client.createFuelEntry(
+            NewFuelEntry(
+                vehicleId: car.id,
+                date: "2026-04-05",
+                odometer: 41_500,
+                fuelMilliunits: 11_000,
+                costCents: 4_180,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: nil
+            ),
+            referenceDate: refDate
+        )
+        _ = try client.createMaintenanceRule(
+            NewMaintenanceRule(
+                vehicleId: car.id,
+                name: "Engine Oil",
+                intervalOdometer: 5_000,
+                intervalDays: 180,
+                lastCompletedDate: "2026-01-01",
+                lastCompletedOdometer: 37_000,
+                notes: nil,
+                notificationsEnabled: true
+            ),
+            referenceDate: refDate
+        )
+        _ = try client.createModification(
+            NewModification(
+                vehicleId: car.id,
+                partName: "Skid Plate",
+                brand: "Primitive Racing",
+                category: "Exterior",
+                installDate: "2026-04-03",
+                installOdometer: 41_300,
+                costCents: 32_000,
+                notes: nil,
+                maintenanceRuleId: nil
+            ),
+            referenceDate: refDate
+        )
+
+        let bootstrap = try client.database.getAppSnapshotAsOf(
+            activeVehicleId: car.id,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(bootstrap.vehicles.count, 2)
+        let active = try XCTUnwrap(bootstrap.activeSnapshot)
+        XCTAssertEqual(active.vehicle, car)
+        XCTAssertEqual(active.currentOdometer, 41_500)
+        XCTAssertEqual(active.maintenanceStatuses.count, 1)
+        XCTAssertEqual(active.maintenanceStatuses.first?.status, .dueSoon)
+        XCTAssertEqual(active.fuelEntries.count, 1)
+        XCTAssertEqual(active.serviceRecords.count, 1)
+        XCTAssertEqual(active.odometerEntries.count, 1)
+        XCTAssertEqual(active.modifications.count, 1)
+        XCTAssertEqual(active.fuelStats, client.fuelEconomyStats)
+        XCTAssertEqual(active.buildCostSummary, client.buildCostSummary)
+        XCTAssertEqual(client.bootstrapSnapshot, bootstrap)
+        XCTAssertEqual(try client.currentBootstrapSnapshot(referenceDate: refDate), bootstrap)
+
+        let mowerSnapshot = try client.database.getVehicleSnapshotAsOf(
+            vehicleId: mower.id,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(mowerSnapshot.vehicle, mower)
+        XCTAssertNil(mowerSnapshot.currentOdometer)
+        XCTAssertTrue(mowerSnapshot.fuelEntries.isEmpty)
+        XCTAssertTrue(mowerSnapshot.serviceRecords.isEmpty)
+        XCTAssertTrue(mowerSnapshot.odometerEntries.isEmpty)
+        XCTAssertTrue(mowerSnapshot.modifications.isEmpty)
+        XCTAssertEqual(mowerSnapshot.buildCostSummary, BuildCostSummary(totalCostCents: 0, modCount: 0, byCategory: []))
+
+        XCTAssertThrowsError(
+            try client.database.getVehicleSnapshotAsOf(vehicleId: 99_999, referenceDate: refDate)
+        ) { error in
+            XCTAssertEqual(error as? FfiError, .NotFound(entity: "Vehicle", id: 99_999))
+        }
+    }
+
+    func testBackgroundWorkerAsyncMutationsAndSnapshots() async throws {
+        let refDate = "2026-05-01"
+        let worker = try await OpenDiffBackgroundWorker.openInMemory(referenceDate: refDate)
+
+        let initial = try await worker.loadBootstrapPayload(referenceDate: refDate)
+        XCTAssertTrue(initial.snapshot.vehicles.isEmpty)
+        XCTAssertNil(initial.snapshot.activeSnapshot)
+        XCTAssertEqual(initial.pragmaStatus?.userVersion, 7)
+
+        let setup = try await worker.createVehicleWithOnboardingSetup(
+            NewVehicle(
+                year: 2022,
+                make: "Subaru",
+                model: "WRX",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "sedan",
+                colorHex: "#2563EB"
+            ),
+            initialOdometer: 12_000,
+            anchorDate: refDate,
+            baselineRules: [
+                OnboardingBaselineRuleSeed(
+                    title: "Engine Oil & Filter",
+                    description: "Synthetic 0W-20",
+                    intervalMiles: 5_000,
+                    intervalDays: 180,
+                    lastCompletedOdometer: nil,
+                    lastCompletedDate: refDate,
+                    notificationsEnabled: true
+                ),
+            ]
+        )
+        let car = setup.value
+        XCTAssertEqual(setup.snapshot.activeSnapshot?.vehicle.id, car.id)
+        XCTAssertEqual(setup.snapshot.activeSnapshot?.currentOdometer, 12_000)
+        XCTAssertEqual(setup.snapshot.activeSnapshot?.odometerEntries.count, 1)
+        XCTAssertEqual(setup.snapshot.activeSnapshot?.maintenanceStatuses.count, 1)
+        XCTAssertEqual(setup.currentEvaluations[car.id]?.first?.status, .ok)
+
+        let dueSoonStep = try await worker.createOdometerEntry(
+            NewOdometerEntry(vehicleId: car.id, date: "2026-05-10", odometer: 16_800, notes: nil),
+            referenceDate: "2026-05-10"
+        )
+        XCTAssertEqual(dueSoonStep.previousEvaluations[car.id]?.first?.status, .ok)
+        XCTAssertEqual(dueSoonStep.currentEvaluations[car.id]?.first?.status, .dueSoon)
+        XCTAssertEqual(dueSoonStep.snapshot.activeSnapshot?.currentOdometer, 16_800)
+
+        let overdueStep = try await worker.createFuelEntry(
+            NewFuelEntry(
+                vehicleId: car.id,
+                date: "2026-05-12",
+                odometer: 17_100,
+                fuelMilliunits: 12_000,
+                costCents: 4_500,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: nil
+            ),
+            referenceDate: "2026-05-12"
+        )
+        XCTAssertEqual(overdueStep.previousEvaluations[car.id]?.first?.status, .dueSoon)
+        XCTAssertEqual(overdueStep.currentEvaluations[car.id]?.first?.status, .overdue)
+        XCTAssertEqual(overdueStep.snapshot.activeSnapshot?.fuelEntries.count, 1)
+        XCTAssertEqual(overdueStep.snapshot.activeSnapshot?.currentOdometer, 17_100)
+
+        let rule = try XCTUnwrap(overdueStep.snapshot.activeSnapshot?.maintenanceStatuses.first?.rule)
+        let completedStep = try await worker.completeMaintenanceRule(
+            rule,
+            date: "2026-05-15",
+            odometer: 17_100,
+            costCents: 9_500,
+            notes: "Synthetic oil change",
+            referenceDate: "2026-05-15"
+        )
+        XCTAssertEqual(completedStep.value.category, "Maintenance")
+        XCTAssertEqual(completedStep.value.kind, .service)
+        XCTAssertEqual(completedStep.snapshot.activeSnapshot?.serviceRecords.count, 1)
+        XCTAssertEqual(completedStep.snapshot.activeSnapshot?.maintenanceStatuses.first?.status, .ok)
+        XCTAssertEqual(completedStep.snapshot.activeSnapshot?.maintenanceStatuses.first?.odometerRemaining, 5_000)
+
+        let updatedServiceStep = try await worker.updateServiceRecord(
+            id: completedStep.value.id,
+            input: UpdateServiceRecord(
+                date: "2026-05-15",
+                odometer: 17_100,
+                description: "Oil Pan Gasket Repair",
+                costCents: 24_500,
+                category: "Engine",
+                notes: "Replaced leaking gasket",
+                kind: .repair
+            ),
+            referenceDate: "2026-05-15"
+        )
+        XCTAssertEqual(updatedServiceStep.value.kind, .repair)
+        XCTAssertEqual(updatedServiceStep.snapshot.activeSnapshot?.serviceRecords.first?.description, "Oil Pan Gasket Repair")
+
+        let firstOdometerId = try XCTUnwrap(dueSoonStep.value.id as Int64?)
+        let updatedOdometerStep = try await worker.updateOdometerEntry(
+            id: firstOdometerId,
+            input: UpdateOdometerEntry(date: "2026-05-10", odometer: 16_850, notes: "Corrected"),
+            referenceDate: "2026-05-15"
+        )
+        XCTAssertEqual(updatedOdometerStep.value.odometer, 16_850)
+        XCTAssertEqual(updatedOdometerStep.snapshot.activeSnapshot?.odometerEntries.first(where: { $0.id == firstOdometerId })?.odometer, 16_850)
+
+        let secondVehicle = try await worker.createVehicle(
+            NewVehicle(
+                year: nil,
+                make: "Honda",
+                model: "EU2200i",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: OpenDiffClient.defaultVehicleIcon,
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            referenceDate: "2026-05-15"
+        ).value
+
+        let selectedCarSnapshot = try await worker.selectVehicle(car.id, referenceDate: "2026-05-15")
+        XCTAssertEqual(selectedCarSnapshot.activeSnapshot?.vehicle.id, car.id)
+        XCTAssertEqual(selectedCarSnapshot.vehicles.count, 2)
+
+        _ = try await worker.deleteVehicle(id: secondVehicle.id, referenceDate: "2026-05-15")
+        let afterDeletingAll = try await worker.deleteVehicle(id: car.id, referenceDate: "2026-05-15")
+        XCTAssertTrue(afterDeletingAll.snapshot.vehicles.isEmpty)
+        XCTAssertNil(afterDeletingAll.snapshot.activeSnapshot)
+    }
+}

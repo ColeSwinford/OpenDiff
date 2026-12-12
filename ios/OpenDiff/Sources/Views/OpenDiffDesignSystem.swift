@@ -1,0 +1,458 @@
+import OpenDiffKit
+import SwiftUI
+import UIKit
+
+enum OpenDiffHaptics {
+    @MainActor
+    static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+        let generator = UIImpactFeedbackGenerator(style: style)
+        generator.prepare()
+        generator.impactOccurred()
+    }
+
+    @MainActor
+    static func success() {
+        let generator = UINotificationFeedbackGenerator()
+        generator.prepare()
+        generator.notificationOccurred(.success)
+    }
+
+    @MainActor
+    static func selection() {
+        let generator = UISelectionFeedbackGenerator()
+        generator.prepare()
+        generator.selectionChanged()
+    }
+}
+
+@MainActor
+func dismissKeyboard() {
+    UIApplication.shared.sendAction(
+        #selector(UIResponder.resignFirstResponder),
+        to: nil,
+        from: nil,
+        for: nil
+    )
+}
+
+struct OpenDiffHideSharedToolbarBackground<Content: ToolbarContent>: ToolbarContent {
+    let content: Content
+
+    @ToolbarContentBuilder
+    var body: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            content.sharedBackgroundVisibility(.hidden)
+        } else {
+            content
+        }
+    }
+}
+
+extension ToolbarContent {
+    func openDiffHideSharedKeyboardBackground() -> some ToolbarContent {
+        OpenDiffHideSharedToolbarBackground(content: self)
+    }
+}
+
+struct KeyboardDoneButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Button("Done", systemImage: "checkmark", action: action)
+                .labelStyle(.iconOnly)
+                .font(.body.weight(.semibold))
+                .buttonStyle(.glassProminent)
+                .tint(.blue)
+                .buttonBorderShape(.circle)
+        } else {
+            Button("Done", action: action)
+                .fontWeight(.semibold)
+        }
+    }
+}
+
+struct KeyboardDoneToolbarContent: View {
+    let action: () -> Void
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Color.clear
+                .frame(height: 52)
+                .overlay {
+                    HStack {
+                        Spacer()
+                        KeyboardDoneButton(action: action)
+                            .padding(.bottom, 8)
+                    }
+                }
+        } else {
+            HStack {
+                Spacer()
+                KeyboardDoneButton(action: action)
+            }
+        }
+    }
+}
+
+enum StatusPillStyle {
+    /// Crisp, high-contrast badge for table/list log rows.
+    case inline
+    /// Adaptive Liquid Glass pill (iOS 26+) or `.ultraThinMaterial` fallback for floating overlays & summary badges.
+    case glass
+}
+
+struct StatusPill: View {
+    let text: String
+    var systemImage: String? = nil
+    let color: Color
+    var style: StatusPillStyle = .inline
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.caption2.weight(.semibold))
+            }
+            Text(text)
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .foregroundStyle(color)
+        .modifier(StatusPillSurfaceModifier(color: color, style: style))
+    }
+}
+
+private struct StatusPillSurfaceModifier: ViewModifier {
+    let color: Color
+    let style: StatusPillStyle
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .inline:
+            content
+                .background(color.opacity(0.14), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(color.opacity(0.28), lineWidth: 0.75)
+                )
+        case .glass:
+            content
+                .openDiffGlass(in: Capsule(), tint: color.opacity(0.18), interactive: false)
+        }
+    }
+}
+
+struct AdaptiveGlassContainer<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    init(spacing: CGFloat = 12, @ViewBuilder content: @escaping () -> Content) {
+        self.spacing = spacing
+        self.content = content
+    }
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+    }
+}
+
+private final class PassThroughKeyboardAccessoryContainer: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+}
+
+private final class WindowAwareNumericTextField: UITextField {
+    var onMoveToWindow: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            onMoveToWindow?()
+        }
+    }
+}
+
+struct NumericTextField: UIViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    var keyboardType: UIKeyboardType = .numberPad
+    var textAlignment: NSTextAlignment = .natural
+    var isFocused: Binding<Bool>? = nil
+    var onDone: (() -> Void)? = nil
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: NumericTextField
+        weak var textField: UITextField?
+
+        init(parent: NumericTextField) {
+            self.parent = parent
+        }
+
+        @objc func editingChanged(_ sender: UITextField) {
+            let updated = sender.text ?? ""
+            if parent.text != updated {
+                parent.text = updated
+            }
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            if let isFocused = parent.isFocused, !isFocused.wrappedValue {
+                DispatchQueue.main.async {
+                    isFocused.wrappedValue = true
+                }
+            }
+        }
+
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            if let isFocused = parent.isFocused, isFocused.wrappedValue {
+                DispatchQueue.main.async {
+                    isFocused.wrappedValue = false
+                }
+            }
+        }
+
+        @objc func doneTapped() {
+            if let textField {
+                textField.resignFirstResponder()
+            } else {
+                dismissKeyboard()
+            }
+            parent.onDone?()
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UITextField {
+        let textField = WindowAwareNumericTextField(frame: .zero)
+        textField.placeholder = placeholder
+        textField.text = text
+        textField.keyboardType = keyboardType
+        textField.textAlignment = textAlignment
+        textField.font = .preferredFont(forTextStyle: .body)
+        textField.adjustsFontForContentSizeCategory = true
+        textField.textColor = .label
+        textField.accessibilityLabel = placeholder
+        textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        textField.delegate = context.coordinator
+        textField.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.editingChanged(_:)),
+            for: .editingChanged
+        )
+
+        let toolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        toolbar.autoresizingMask = .flexibleWidth
+        toolbar.items = [
+            UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
+            UIBarButtonItem(
+                barButtonSystemItem: .done,
+                target: context.coordinator,
+                action: #selector(Coordinator.doneTapped)
+            ),
+        ]
+        toolbar.sizeToFit()
+        let toolbarHeight = max(toolbar.frame.height, 44)
+        let bottomPadding: CGFloat = 8
+        let accessoryContainer = PassThroughKeyboardAccessoryContainer(
+            frame: CGRect(x: 0, y: 0, width: 320, height: toolbarHeight + bottomPadding)
+        )
+        accessoryContainer.autoresizingMask = .flexibleWidth
+        accessoryContainer.backgroundColor = .clear
+        accessoryContainer.isOpaque = false
+        toolbar.frame = CGRect(x: 0, y: 0, width: 320, height: toolbarHeight)
+        toolbar.autoresizingMask = [.flexibleWidth, .flexibleBottomMargin]
+        accessoryContainer.addSubview(toolbar)
+        textField.inputAccessoryView = accessoryContainer
+
+        context.coordinator.textField = textField
+        let coordinator = context.coordinator
+        textField.onMoveToWindow = { [weak textField] in
+            guard let textField else { return }
+            Self.syncFirstResponderIfNeeded(
+                for: textField,
+                isFocused: coordinator.parent.isFocused
+            )
+        }
+        return textField
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiView: UITextField,
+        context: Context
+    ) -> CGSize? {
+        let height = uiView.intrinsicContentSize.height
+        let width: CGFloat
+        if let proposedWidth = proposal.width, proposedWidth.isFinite {
+            width = proposedWidth
+        } else {
+            width = max(uiView.intrinsicContentSize.width, 88)
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func updateUIView(_ uiView: UITextField, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.textField = uiView
+
+        if uiView.placeholder != placeholder {
+            uiView.placeholder = placeholder
+            uiView.accessibilityLabel = placeholder
+        }
+        if uiView.keyboardType != keyboardType {
+            uiView.keyboardType = keyboardType
+            uiView.reloadInputViews()
+        }
+        if uiView.textAlignment != textAlignment {
+            uiView.textAlignment = textAlignment
+        }
+        if uiView.text != text {
+            uiView.text = text
+        }
+        Self.syncFirstResponderIfNeeded(for: uiView, isFocused: isFocused)
+    }
+
+    private static func syncFirstResponderIfNeeded(
+        for uiView: UITextField,
+        isFocused: Binding<Bool>?
+    ) {
+        guard let isFocused else { return }
+        let shouldFocus = isFocused.wrappedValue
+        guard shouldFocus != uiView.isFirstResponder else { return }
+
+        DispatchQueue.main.async { [weak uiView] in
+            guard let uiView, uiView.window != nil else { return }
+            if shouldFocus && !uiView.isFirstResponder {
+                uiView.becomeFirstResponder()
+            } else if !shouldFocus && uiView.isFirstResponder {
+                uiView.resignFirstResponder()
+            }
+        }
+    }
+}
+
+private struct OpenDiffGlassModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            if let tint {
+                if interactive {
+                    content.glassEffect(.regular.tint(tint).interactive(), in: shape)
+                } else {
+                    content.glassEffect(.regular.tint(tint), in: shape)
+                }
+            } else {
+                if interactive {
+                    content.glassEffect(.regular.interactive(), in: shape)
+                } else {
+                    content.glassEffect(.regular, in: shape)
+                }
+            }
+        } else {
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(
+                    shape.strokeBorder(
+                        (tint ?? Color.primary).opacity(0.16),
+                        lineWidth: 0.75
+                    )
+                )
+        }
+    }
+}
+
+extension View {
+    func openDiffGlass<S: InsettableShape>(
+        in shape: S,
+        tint: Color? = nil,
+        interactive: Bool = false
+    ) -> some View {
+        modifier(OpenDiffGlassModifier(shape: shape, tint: tint, interactive: interactive))
+    }
+
+    func openDiffNumeric() -> some View {
+        self
+            .monospacedDigit()
+            .contentTransition(.numericText())
+    }
+}
+
+struct IsoDatePickerRow: View {
+    let title: String
+    @Binding var isoDate: String
+    var badge: ScanFieldBadgeKind? = nil
+
+    private var dateBinding: Binding<Date> {
+        Binding(
+            get: {
+                Formatting.date(fromIsoDate: isoDate) ?? Date()
+            },
+            set: { newValue in
+                isoDate = Formatting.isoDate(from: newValue)
+            }
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            DatePicker(title, selection: dateBinding, displayedComponents: .date)
+
+            if let badge {
+                ScanFieldBadge(kind: badge)
+            }
+        }
+        .onAppear {
+            if Formatting.parseIsoDate(isoDate) == nil {
+                isoDate = Formatting.isoDate(from: Date())
+            }
+        }
+    }
+}
+
+struct OptionalIsoDatePickerRow: View {
+    let toggleTitle: String
+    let dateTitle: String
+    @Binding var hasDate: Bool
+    @Binding var isoDate: String
+
+    private var dateBinding: Binding<Date> {
+        Binding(
+            get: {
+                Formatting.date(fromIsoDate: isoDate) ?? Date()
+            },
+            set: { newValue in
+                isoDate = Formatting.isoDate(from: newValue)
+            }
+        )
+    }
+
+    var body: some View {
+        Toggle(toggleTitle, isOn: $hasDate)
+            .onChange(of: hasDate) { _, enabled in
+                if enabled && Formatting.parseIsoDate(isoDate) == nil {
+                    isoDate = Formatting.isoDate(from: Date())
+                }
+            }
+
+        if hasDate {
+            DatePicker(dateTitle, selection: dateBinding, displayedComponents: .date)
+        }
+    }
+}

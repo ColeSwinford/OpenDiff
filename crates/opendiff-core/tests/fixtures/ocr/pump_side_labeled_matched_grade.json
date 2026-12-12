@@ -1,0 +1,58 @@
+[
+  {
+    "text": "Purchase $",
+    "x_milli": 90,
+    "y_milli": 715,
+    "width_milli": 230,
+    "height_milli": 36,
+    "confidence_milli": 980
+  },
+  {
+    "text": "40.00",
+    "x_milli": 560,
+    "y_milli": 690,
+    "width_milli": 290,
+    "height_milli": 98,
+    "confidence_milli": 990
+  },
+  {
+    "text": "Gallons",
+    "x_milli": 90,
+    "y_milli": 545,
+    "width_milli": 195,
+    "height_milli": 36,
+    "confidence_milli": 980
+  },
+  {
+    "text": "10.529",
+    "x_milli": 530,
+    "y_milli": 520,
+    "width_milli": 320,
+    "height_milli": 98,
+    "confidence_milli": 990
+  },
+  {
+    "text": "3.799",
+    "x_milli": 95,
+    "y_milli": 240,
+    "width_milli": 170,
+    "height_milli": 42,
+    "confidence_milli": 965
+  },
+  {
+    "text": "4.099",
+    "x_milli": 415,
+    "y_milli": 240,
+    "width_milli": 170,
+    "height_milli": 42,
+    "confidence_milli": 965
+  },
+  {
+    "text": "4.299",
+    "x_milli": 735,
+    "y_milli": 240,
+    "width_milli": 170,
+    "height_milli": 42,
+    "confidence_milli": 965
+  }
+]

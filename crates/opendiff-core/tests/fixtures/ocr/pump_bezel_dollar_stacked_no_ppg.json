@@ -1,0 +1,42 @@
+[
+  {
+    "text": "$",
+    "x_milli": 70,
+    "y_milli": 755,
+    "width_milli": 45,
+    "height_milli": 110,
+    "confidence_milli": 960
+  },
+  {
+    "text": "40.00",
+    "x_milli": 410,
+    "y_milli": 740,
+    "width_milli": 340,
+    "height_milli": 120,
+    "confidence_milli": 990
+  },
+  {
+    "text": "THIS SALE",
+    "x_milli": 160,
+    "y_milli": 670,
+    "width_milli": 390,
+    "height_milli": 34,
+    "confidence_milli": 970
+  },
+  {
+    "text": "23.683",
+    "x_milli": 400,
+    "y_milli": 500,
+    "width_milli": 350,
+    "height_milli": 118,
+    "confidence_milli": 990
+  },
+  {
+    "text": "GALLONS",
+    "x_milli": 165,
+    "y_milli": 435,
+    "width_milli": 370,
+    "height_milli": 34,
+    "confidence_milli": 970
+  }
+]

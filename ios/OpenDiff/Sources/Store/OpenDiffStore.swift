@@ -1,0 +1,753 @@
+import CoreFoundation
+import Foundation
+import OpenDiffKit
+
+private enum DarwinDatabaseNotificationBridge {
+    static let darwinName = "com.opendiff.databaseDidChange" as CFString
+    static let internalNotification = Notification.Name("com.opendiff.internal.databaseDidChange")
+    private static let observerToken = DarwinObserverToken()
+
+    private final class DarwinObserverToken: @unchecked Sendable {
+        init() {
+            let center = CFNotificationCenterGetDarwinNotifyCenter()
+            CFNotificationCenterAddObserver(
+                center,
+                Unmanaged.passUnretained(self).toOpaque(),
+                { _, _, _, _, _ in
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(
+                            name: DarwinDatabaseNotificationBridge.internalNotification,
+                            object: nil
+                        )
+                    }
+                },
+                DarwinDatabaseNotificationBridge.darwinName,
+                nil,
+                .deliverImmediately
+            )
+        }
+    }
+
+    static func ensureRegistered() {
+        _ = observerToken
+    }
+
+    static func post() {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterPostNotification(center, CFNotificationName(darwinName), nil, nil, true)
+    }
+}
+
+struct BaselineMaintenanceDraft: Identifiable, Hashable {
+    let id: String
+    var title: String
+    var description: String
+    var isEnabled: Bool
+    var intervalMiles: Int64?
+    var intervalDays: Int64?
+    var lastCompletedOdometer: Int64?
+    var lastCompletedDate: String
+    var notificationsEnabled: Bool
+
+    static func defaults(anchorDate: String = todayIsoDate()) -> [BaselineMaintenanceDraft] {
+        [
+            BaselineMaintenanceDraft(
+                id: "engine-oil",
+                title: "Engine Oil & Filter",
+                description: "Engine oil and filter replacement",
+                isEnabled: true,
+                intervalMiles: 5_000,
+                intervalDays: 180,
+                lastCompletedOdometer: nil,
+                lastCompletedDate: anchorDate,
+                notificationsEnabled: true
+            ),
+            BaselineMaintenanceDraft(
+                id: "tire-rotation",
+                title: "Tire Rotation",
+                description: "Rotate tires and inspect tread depth",
+                isEnabled: true,
+                intervalMiles: 6_000,
+                intervalDays: 180,
+                lastCompletedOdometer: nil,
+                lastCompletedDate: anchorDate,
+                notificationsEnabled: true
+            ),
+            BaselineMaintenanceDraft(
+                id: "brake-fluid",
+                title: "Brake Fluid",
+                description: "Hydraulic brake fluid flush",
+                isEnabled: true,
+                intervalMiles: 30_000,
+                intervalDays: 730,
+                lastCompletedOdometer: nil,
+                lastCompletedDate: anchorDate,
+                notificationsEnabled: true
+            ),
+            BaselineMaintenanceDraft(
+                id: "gear-diff-oil",
+                title: "Gear / Differential Oil",
+                description: "Differential and gear oil inspection/service",
+                isEnabled: true,
+                intervalMiles: 30_000,
+                intervalDays: 1_095,
+                lastCompletedOdometer: nil,
+                lastCompletedDate: anchorDate,
+                notificationsEnabled: true
+            ),
+        ]
+    }
+}
+
+@MainActor
+final class OpenDiffStore: ObservableObject {
+    static let databaseDidChangeNotification = DarwinDatabaseNotificationBridge.internalNotification
+
+    @Published private(set) var vehicles: [Vehicle] = []
+    @Published private(set) var selectedVehicleId: Int64?
+    @Published private(set) var currentOdometer: Int64?
+    @Published private(set) var serviceRecords: [ServiceRecord] = []
+    @Published private(set) var odometerEntries: [OdometerEntry] = []
+    @Published private(set) var fuelEntries: [FuelEntry] = []
+    @Published private(set) var maintenanceEvaluations: [MaintenanceEvaluation] = []
+    @Published private(set) var fuelEconomyStats: FuelEconomyStats?
+    @Published private(set) var modifications: [Modification] = []
+    @Published private(set) var buildCostSummary: BuildCostSummary?
+    @Published private(set) var lastImportSummary: ImportSummary?
+    @Published private(set) var lastJsonImportSummary: JsonImportSummary?
+    @Published private(set) var databaseURL: URL?
+    @Published private(set) var storageLocation: DatabaseStorageLocation?
+    @Published private(set) var pragmaStatus: PragmaStatus?
+    @Published private(set) var isBootstrapping = false
+    @Published private(set) var hasCompletedBootstrap = false
+    @Published var errorMessage: String?
+
+    private var worker: OpenDiffBackgroundWorker?
+    private let isHeadless: Bool
+
+    var selectedVehicle: Vehicle? {
+        vehicles.first { $0.id == selectedVehicleId }
+    }
+
+    init(client: OpenDiffClient? = nil, isHeadless: Bool = false) {
+        self.isHeadless = isHeadless
+        if !isHeadless {
+            DarwinDatabaseNotificationBridge.ensureRegistered()
+        }
+        if let client {
+            self.worker = OpenDiffBackgroundWorker(client: client)
+            self.hasCompletedBootstrap = true
+            self.pragmaStatus = client.pragmaStatus
+            self.lastImportSummary = client.lastImportSummary
+            apply(client.bootstrapSnapshot)
+        }
+    }
+
+    func bootstrap() async {
+        guard worker == nil, !isBootstrapping else { return }
+        isBootstrapping = true
+        defer {
+            isBootstrapping = false
+            hasCompletedBootstrap = true
+        }
+
+        do {
+            try await loadDatabase()
+        } catch {
+            presentError(error)
+        }
+    }
+
+    func reloadFromExternalChange() async {
+        guard hasCompletedBootstrap, let worker else { return }
+        do {
+            let result = try await worker.refreshAll(includeEvaluations: !isHeadless)
+            apply(result)
+            scheduleNotificationSync(
+                previousEvaluations: result.previousEvaluations,
+                currentEvaluations: result.currentEvaluations
+            )
+        } catch {
+            presentError(error)
+        }
+    }
+
+    func syncNotificationsAfterPermissionChange() async {
+        guard !isHeadless, let worker else { return }
+        let evaluations = await worker.allVehicleMaintenanceEvaluations()
+        await MaintenanceNotificationScheduler.shared.syncScheduledReminders(
+            for: vehicles,
+            evaluationsByVehicle: evaluations
+        )
+    }
+
+    private func loadDatabase() async throws {
+        let location = try await Task.detached(priority: .userInitiated) {
+            try DatabaseBootstrap.resolveDatabaseLocation()
+        }.value
+
+        let dbPath = location.url.withUnsafeFileSystemRepresentation { cString in
+            cString.map { String(cString: $0) }
+        } ?? location.url.path
+
+        let openedWorker = try await OpenDiffBackgroundWorker.open(path: dbPath)
+        let payload = try await openedWorker.loadBootstrapPayload(includeEvaluations: !isHeadless)
+
+        self.worker = openedWorker
+        self.databaseURL = location.url
+        self.storageLocation = location.storageLocation
+        self.pragmaStatus = payload.pragmaStatus
+        self.lastImportSummary = payload.lastImportSummary
+        apply(payload.snapshot)
+        scheduleNotificationSync(currentEvaluations: payload.evaluationsByVehicle)
+    }
+
+    func selectVehicle(_ vehicleId: Int64?) async {
+        do {
+            let snapshot = try await requireWorker().selectVehicle(vehicleId)
+            apply(snapshot)
+        } catch {
+            presentError(error)
+        }
+    }
+
+    func refreshAll() async throws {
+        let result = try await requireWorker().refreshAll(includeEvaluations: !isHeadless)
+        apply(result)
+    }
+
+    func refreshSelectedVehicleData() async throws {
+        let snapshot = try await requireWorker().refreshSelectedVehicleData()
+        apply(snapshot)
+    }
+
+    // MARK: - Vehicle CRUD
+
+    @discardableResult
+    func createVehicle(_ input: NewVehicle) async throws -> Vehicle {
+        let result = try await requireWorker().createVehicle(
+            input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    @discardableResult
+    func createVehicleWithOnboardingSetup(
+        _ input: NewVehicle,
+        initialOdometer: Int64?,
+        anchorDate: String = todayIsoDate(),
+        baselineDrafts: [BaselineMaintenanceDraft]
+    ) async throws -> Vehicle {
+        let seeds = baselineDrafts
+            .filter { $0.isEnabled }
+            .map { draft in
+                OnboardingBaselineRuleSeed(
+                    title: draft.title,
+                    description: draft.description,
+                    intervalMiles: draft.intervalMiles,
+                    intervalDays: draft.intervalDays,
+                    lastCompletedOdometer: draft.lastCompletedOdometer,
+                    lastCompletedDate: draft.lastCompletedDate,
+                    notificationsEnabled: draft.notificationsEnabled
+                )
+            }
+
+        let result = try await requireWorker().createVehicleWithOnboardingSetup(
+            input,
+            initialOdometer: initialOdometer,
+            anchorDate: anchorDate,
+            baselineRules: seeds,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(currentEvaluations: result.currentEvaluations)
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    @discardableResult
+    func updateVehicle(id: Int64, input: UpdateVehicle) async throws -> Vehicle {
+        let result = try await requireWorker().updateVehicle(
+            id: id,
+            input: input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(currentEvaluations: result.currentEvaluations)
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    func deleteVehicle(id: Int64) async {
+        do {
+            let result = try await requireWorker().deleteVehicle(
+                id: id,
+                includeEvaluations: !isHeadless
+            )
+            apply(result)
+            if !isHeadless {
+                await MaintenanceNotificationScheduler.shared.cancelReminders(forVehicleId: id)
+            }
+            scheduleNotificationSync(currentEvaluations: result.currentEvaluations)
+            postHeadlessMutationIfNeeded()
+        } catch {
+            presentError(error)
+        }
+    }
+
+    // MARK: - Maintenance Rules
+
+    @discardableResult
+    func createMaintenanceRule(_ input: NewMaintenanceRule) async throws -> MaintenanceRule {
+        let result = try await requireWorker().createMaintenanceRule(
+            input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(currentEvaluations: result.currentEvaluations)
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    @discardableResult
+    func updateMaintenanceRule(id: Int64, input: UpdateMaintenanceRule) async throws -> MaintenanceRule {
+        let result = try await requireWorker().updateMaintenanceRule(
+            id: id,
+            input: input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        if !isHeadless && !result.value.notificationsEnabled {
+            await MaintenanceNotificationScheduler.shared.cancelReminders(
+                forRuleId: id,
+                vehicleId: result.value.vehicleId
+            )
+        }
+        scheduleNotificationSync(currentEvaluations: result.currentEvaluations)
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    @discardableResult
+    func completeMaintenanceRule(
+        _ rule: MaintenanceRule,
+        date: String,
+        odometer: Int64,
+        costCents: Int64,
+        notes: String?
+    ) async throws -> ServiceRecord {
+        let result = try await requireWorker().completeMaintenanceRule(
+            rule,
+            date: date,
+            odometer: odometer,
+            costCents: costCents,
+            notes: notes,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    func deleteMaintenanceRule(id: Int64) async {
+        do {
+            let result = try await requireWorker().deleteMaintenanceRule(
+                id: id,
+                includeEvaluations: !isHeadless
+            )
+            apply(result)
+            if !isHeadless {
+                await MaintenanceNotificationScheduler.shared.cancelReminders(forRuleId: id)
+            }
+            scheduleNotificationSync(currentEvaluations: result.currentEvaluations)
+            postHeadlessMutationIfNeeded()
+        } catch {
+            presentError(error)
+        }
+    }
+
+    // MARK: - Fuel Entries
+
+    @discardableResult
+    func createFuelEntry(_ input: NewFuelEntry) async throws -> FuelEntry {
+        let result = try await requireWorker().createFuelEntry(
+            input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    @discardableResult
+    func updateFuelEntry(id: Int64, input: UpdateFuelEntry) async throws -> FuelEntry {
+        let result = try await requireWorker().updateFuelEntry(
+            id: id,
+            input: input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    func deleteFuelEntry(id: Int64) async {
+        do {
+            let result = try await requireWorker().deleteFuelEntry(
+                id: id,
+                includeEvaluations: !isHeadless
+            )
+            apply(result)
+            scheduleNotificationSync(currentEvaluations: result.currentEvaluations)
+            postHeadlessMutationIfNeeded()
+        } catch {
+            presentError(error)
+        }
+    }
+
+    // MARK: - Service Records
+
+    @discardableResult
+    func createServiceRecord(_ input: NewServiceRecord) async throws -> ServiceRecord {
+        let result = try await requireWorker().createServiceRecord(
+            input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    @discardableResult
+    func updateServiceRecord(id: Int64, input: UpdateServiceRecord) async throws -> ServiceRecord {
+        let result = try await requireWorker().updateServiceRecord(
+            id: id,
+            input: input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    func deleteServiceRecord(id: Int64) async {
+        do {
+            let result = try await requireWorker().deleteServiceRecord(
+                id: id,
+                includeEvaluations: !isHeadless
+            )
+            apply(result)
+            scheduleNotificationSync(currentEvaluations: result.currentEvaluations)
+            postHeadlessMutationIfNeeded()
+        } catch {
+            presentError(error)
+        }
+    }
+
+    // MARK: - Odometer Entries
+
+    @discardableResult
+    func createOdometerEntry(_ input: NewOdometerEntry) async throws -> OdometerEntry {
+        let result = try await requireWorker().createOdometerEntry(
+            input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    @discardableResult
+    func updateOdometerEntry(id: Int64, input: UpdateOdometerEntry) async throws -> OdometerEntry {
+        let result = try await requireWorker().updateOdometerEntry(
+            id: id,
+            input: input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    func deleteOdometerEntry(id: Int64) async {
+        do {
+            let result = try await requireWorker().deleteOdometerEntry(
+                id: id,
+                includeEvaluations: !isHeadless
+            )
+            apply(result)
+            scheduleNotificationSync(currentEvaluations: result.currentEvaluations)
+            postHeadlessMutationIfNeeded()
+        } catch {
+            presentError(error)
+        }
+    }
+
+    // MARK: - Modifications & Build Log
+
+    @discardableResult
+    func createModification(_ input: NewModification) async throws -> Modification {
+        let result = try await requireWorker().createModification(
+            input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    @discardableResult
+    func createModificationWithRule(
+        _ input: NewModification,
+        linkedRule: NewLinkedMaintenanceRule?
+    ) async throws -> LinkedModificationResult {
+        let result = try await requireWorker().createModificationWithRule(
+            input,
+            linkedRule: linkedRule,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    @discardableResult
+    func updateModification(id: Int64, input: UpdateModification) async throws -> Modification {
+        let result = try await requireWorker().updateModification(
+            id: id,
+            input: input,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    func deleteModification(id: Int64) async {
+        do {
+            let result = try await requireWorker().deleteModification(
+                id: id,
+                includeEvaluations: !isHeadless
+            )
+            apply(result)
+            scheduleNotificationSync(currentEvaluations: result.currentEvaluations)
+            postHeadlessMutationIfNeeded()
+        } catch {
+            presentError(error)
+        }
+    }
+
+    // MARK: - LubeLogger CSV Import & JSON Restore
+
+    @discardableResult
+    func importLubeLoggerCsvFile(
+        vehicleId: Int64,
+        fileURL: URL,
+        kindOverride: ImportKind?
+    ) async throws -> ImportSummary {
+        let currentWorker = try requireWorker()
+        let didAccess = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess {
+                fileURL.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let filePath = fileURL.withUnsafeFileSystemRepresentation { cString in
+            cString.map { String(cString: $0) }
+        } ?? fileURL.path
+
+        let result = try await currentWorker.importLubeLoggerCsvFile(
+            vehicleId: vehicleId,
+            path: filePath,
+            kindOverride: kindOverride,
+            includeEvaluations: !isHeadless
+        )
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    @discardableResult
+    func importVehicleJson(fileURL: URL) async throws -> JsonImportSummary {
+        let currentWorker = try requireWorker()
+        let didAccess = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess {
+                fileURL.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let data = try Data(contentsOf: fileURL)
+        guard let jsonString = String(data: data, encoding: .utf8) else {
+            throw FfiError.Json(message: "Backup file is not valid UTF-8 text.")
+        }
+
+        let result = try await currentWorker.importVehicleJson(
+            jsonString,
+            includeEvaluations: !isHeadless
+        )
+        lastJsonImportSummary = result.value
+        apply(result)
+        scheduleNotificationSync(
+            previousEvaluations: result.previousEvaluations,
+            currentEvaluations: result.currentEvaluations
+        )
+        postHeadlessMutationIfNeeded()
+        return result.value
+    }
+
+    // MARK: - Build & Service Sheet Export & Portability
+
+    func exportVehicleMarkdown(vehicleId: Int64) async throws -> String {
+        try await requireWorker().exportVehicleMarkdown(vehicleId: vehicleId)
+    }
+
+    func exportVehicleJson(vehicleId: Int64) async throws -> String {
+        try await requireWorker().exportVehicleJson(vehicleId: vehicleId)
+    }
+
+    func exportVehiclePdf(vehicleId: Int64) async throws -> Data {
+        try await requireWorker().exportVehiclePdf(vehicleId: vehicleId)
+    }
+
+    func exportVehicleUnifiedCsv(vehicleId: Int64) async throws -> String {
+        try await requireWorker().exportVehicleUnifiedCsv(vehicleId: vehicleId)
+    }
+
+    func exportLubeLoggerCsvs(vehicleId: Int64) async throws -> LubeLoggerCsvExports {
+        try await requireWorker().exportLubeLoggerCsvs(vehicleId: vehicleId)
+    }
+
+    // MARK: - Error Handling
+
+    func dismissError() {
+        errorMessage = nil
+    }
+
+    func presentError(_ error: Error) {
+        errorMessage = describeError(error)
+    }
+
+    func describeError(_ error: Error) -> String {
+        OpenDiffClient.describeError(error)
+    }
+
+    private func requireWorker() throws -> OpenDiffBackgroundWorker {
+        guard let worker else {
+            throw FfiError.Database(message: "Database has not been initialized yet.")
+        }
+        return worker
+    }
+
+    private func scheduleNotificationSync(
+        previousEvaluations: [Int64: [MaintenanceEvaluation]]? = nil,
+        currentEvaluations: [Int64: [MaintenanceEvaluation]]
+    ) {
+        guard !isHeadless else { return }
+        let vehiclesSnapshot = vehicles
+
+        Task { @MainActor in
+            if let previousEvaluations {
+                await MaintenanceNotificationScheduler.shared.evaluateAndNotifyOdometerTransitions(
+                    before: previousEvaluations,
+                    after: currentEvaluations,
+                    vehicles: vehiclesSnapshot
+                )
+            }
+            await MaintenanceNotificationScheduler.shared.syncScheduledReminders(
+                for: vehiclesSnapshot,
+                evaluationsByVehicle: currentEvaluations
+            )
+        }
+    }
+
+    private func apply(_ result: WorkerSnapshotResult) {
+        pragmaStatus = result.pragmaStatus
+        lastImportSummary = result.lastImportSummary
+        apply(result.snapshot)
+    }
+
+    private func apply<Value>(_ result: WorkerMutationResult<Value>) {
+        pragmaStatus = result.pragmaStatus
+        lastImportSummary = result.lastImportSummary
+        apply(result.snapshot)
+    }
+
+    private func apply(_ snapshot: AppBootstrapSnapshot) {
+        vehicles = snapshot.vehicles
+        if let active = snapshot.activeSnapshot {
+            selectedVehicleId = active.vehicle.id
+            currentOdometer = active.currentOdometer
+            serviceRecords = active.serviceRecords
+            odometerEntries = active.odometerEntries
+            fuelEntries = active.fuelEntries
+            maintenanceEvaluations = active.maintenanceStatuses
+            fuelEconomyStats = active.fuelStats
+            modifications = active.modifications
+            buildCostSummary = active.buildCostSummary
+        } else {
+            selectedVehicleId = nil
+            currentOdometer = nil
+            serviceRecords = []
+            odometerEntries = []
+            fuelEntries = []
+            maintenanceEvaluations = []
+            fuelEconomyStats = nil
+            modifications = []
+            buildCostSummary = nil
+        }
+    }
+
+    private func postHeadlessMutationIfNeeded() {
+        guard isHeadless else { return }
+        DarwinDatabaseNotificationBridge.post()
+    }
+}

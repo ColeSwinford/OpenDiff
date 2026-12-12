@@ -1,0 +1,684 @@
+import OpenDiffKit
+import SwiftUI
+
+private enum LogMode: String, CaseIterable, Identifiable {
+    case service = "Service & Repairs"
+    case odometer = "Odometer"
+
+    var id: String { rawValue }
+}
+
+private enum ServiceKindFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case service = "Service"
+    case repairs = "Repairs"
+
+    var id: String { rawValue }
+}
+
+private struct ServiceRecordSheetItem: Identifiable {
+    let record: ServiceRecord
+    var id: Int64 { record.id }
+}
+
+private struct OdometerEntrySheetItem: Identifiable {
+    let entry: OdometerEntry
+    var id: Int64 { entry.id }
+}
+
+struct LogsView: View {
+    @EnvironmentObject private var store: OpenDiffStore
+    let onSwitchToGarage: () -> Void
+
+    @State private var mode: LogMode = .service
+    @State private var serviceFilter: ServiceKindFilter = .all
+    @State private var isShowingAddService = false
+    @State private var isShowingQuickOdometer = false
+    @State private var editingServiceRecord: ServiceRecordSheetItem?
+    @State private var editingOdometerEntry: OdometerEntrySheetItem?
+
+    private var filteredServiceRecords: [ServiceRecord] {
+        switch serviceFilter {
+        case .all:
+            return store.serviceRecords
+        case .service:
+            return store.serviceRecords.filter { $0.kind == .service }
+        case .repairs:
+            return store.serviceRecords.filter { $0.kind == .repair }
+        }
+    }
+
+    private var serviceSectionTitle: String {
+        switch serviceFilter {
+        case .all:
+            return "Service & Repair History"
+        case .service:
+            return "Service History"
+        case .repairs:
+            return "Repair History"
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.selectedVehicle != nil {
+                    VStack(spacing: 0) {
+                        Picker("Log Type", selection: $mode) {
+                            ForEach(LogMode.allCases) { item in
+                                Text(item.rawValue).tag(item)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal)
+                        .padding(.vertical, 10)
+
+                        List {
+                            Section {
+                                Button {
+                                    OpenDiffHaptics.selection()
+                                    isShowingQuickOdometer = true
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("Current Odometer")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                            Text(store.currentOdometer.map(Formatting.odometer) ?? "Not recorded")
+                                                .font(.headline)
+                                                .lineLimit(1)
+                                                .openDiffNumeric()
+                                                .animation(.snappy, value: store.currentOdometer)
+                                        }
+
+                                        Spacer()
+
+                                        Image(systemName: "chevron.right")
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    .padding(.vertical, 2)
+                                    .contentShape(Rectangle())
+                                }
+                                .tint(.primary)
+                                .accessibilityLabel("Update Odometer")
+                            }
+
+                            switch mode {
+                            case .service:
+                                serviceSection
+                            case .odometer:
+                                odometerSection
+                            }
+                        }
+                        .listStyle(.insetGrouped)
+                    }
+                } else {
+                    ContentUnavailableView {
+                        Label("No Vehicle Selected", systemImage: "list.bullet.clipboard")
+                    } description: {
+                        Text("Select or add a vehicle in Garage to view service, repair, and odometer logs.")
+                    } actions: {
+                        Button("Open Garage", action: onSwitchToGarage)
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            .navigationTitle("Logs")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    VehiclePickerMenu()
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if store.selectedVehicle != nil {
+                        if mode == .service {
+                            Menu {
+                                Picker("Filter", selection: $serviceFilter) {
+                                    ForEach(ServiceKindFilter.allCases) { option in
+                                        Text(option.rawValue).tag(option)
+                                    }
+                                }
+                            } label: {
+                                Image(
+                                    systemName: serviceFilter == .all
+                                        ? "line.3.horizontal.decrease.circle"
+                                        : "line.3.horizontal.decrease.circle.fill"
+                                )
+                                .foregroundStyle(serviceFilter != .all ? Color.blue : Color.primary)
+                            }
+                            .tint(serviceFilter != .all ? .blue : .primary)
+                            .accessibilityLabel("Filter Service and Repairs")
+                        }
+
+                        Button {
+                            switch mode {
+                            case .service:
+                                isShowingAddService = true
+                            case .odometer:
+                                isShowingQuickOdometer = true
+                            }
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel(mode == .service ? "Add Service or Repair" : "Update Odometer")
+                    }
+                }
+            }
+            .sheet(isPresented: $isShowingAddService) {
+                if let vehicleId = store.selectedVehicleId {
+                    ServiceRecordEditorSheet(
+                        vehicleId: vehicleId,
+                        existingRecord: nil,
+                        initialKind: serviceFilter == .repairs ? .repair : .service
+                    )
+                }
+            }
+            .sheet(item: $editingServiceRecord) { item in
+                ServiceRecordEditorSheet(
+                    vehicleId: item.record.vehicleId,
+                    existingRecord: item.record,
+                    initialKind: item.record.kind
+                )
+            }
+            .sheet(isPresented: $isShowingQuickOdometer) {
+                if let vehicle = store.selectedVehicle {
+                    QuickOdometerSheet(vehicle: vehicle)
+                }
+            }
+            .sheet(item: $editingOdometerEntry) { item in
+                EditOdometerEntrySheet(entry: item.entry)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var serviceSection: some View {
+        Section(serviceSectionTitle) {
+            if store.serviceRecords.isEmpty {
+                ContentUnavailableView(
+                    "No Service or Repair Records",
+                    systemImage: "wrench",
+                    description: Text("Tap + to log maintenance, repairs, or inspections.")
+                )
+            } else if filteredServiceRecords.isEmpty {
+                ContentUnavailableView {
+                    Label("No \(serviceFilter.rawValue) Records", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    Text("No logged \(serviceFilter == .service ? "service" : "repair") records match the active filter.")
+                } actions: {
+                    Button("Show All Records") {
+                        OpenDiffHaptics.selection()
+                        serviceFilter = .all
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            } else {
+                ForEach(filteredServiceRecords, id: \.id) { record in
+                    Button {
+                        editingServiceRecord = ServiceRecordSheetItem(record: record)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text(record.description)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(Formatting.cents(record.costCents))
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                    .openDiffNumeric()
+                            }
+
+                            HStack(spacing: 6) {
+                                Image(systemName: record.kind == .repair ? "wrench.and.screwdriver" : "wrench")
+                                    .font(.caption)
+                                Text("\(Formatting.serviceKindTitle(record.kind)) · \(record.date)")
+                                    .lineLimit(1)
+                                    .openDiffNumeric()
+                                Text("·")
+                                Text(Formatting.odometer(record.odometer))
+                                    .lineLimit(1)
+                                    .openDiffNumeric()
+                                if let category = record.category, !category.isEmpty {
+                                    Text("· \(category)")
+                                        .lineLimit(1)
+                                }
+                            }
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+
+                            if let notes = record.notes, !notes.isEmpty {
+                                Text(notes)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .tint(.primary)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            Task {
+                                await store.deleteServiceRecord(id: record.id)
+                            }
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+
+                        Button {
+                            editingServiceRecord = ServiceRecordSheetItem(record: record)
+                        } label: {
+                            Label("Edit", systemImage: "pencil")
+                        }
+                        .tint(.blue)
+                    }
+                    .contextMenu {
+                        Button {
+                            editingServiceRecord = ServiceRecordSheetItem(record: record)
+                        } label: {
+                            Label("Edit Record", systemImage: "pencil")
+                        }
+
+                        Button(role: .destructive) {
+                            Task {
+                                await store.deleteServiceRecord(id: record.id)
+                            }
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var odometerSection: some View {
+        Section("Odometer Log") {
+            if store.odometerEntries.isEmpty {
+                ContentUnavailableView(
+                    "No Odometer Readings",
+                    systemImage: "gauge",
+                    description: Text("Tap the odometer row above or + to log a standalone odometer reading.")
+                )
+            } else {
+                ForEach(store.odometerEntries, id: \.id) { entry in
+                    Button {
+                        editingOdometerEntry = OdometerEntrySheetItem(entry: entry)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(Formatting.odometer(entry.odometer))
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                    .openDiffNumeric()
+                                Spacer()
+                                Text(entry.date)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .openDiffNumeric()
+                            }
+
+                            if let notes = entry.notes, !notes.isEmpty {
+                                Text(notes)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .tint(.primary)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            Task {
+                                await store.deleteOdometerEntry(id: entry.id)
+                            }
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+
+                        Button {
+                            editingOdometerEntry = OdometerEntrySheetItem(entry: entry)
+                        } label: {
+                            Label("Edit", systemImage: "pencil")
+                        }
+                        .tint(.blue)
+                    }
+                    .contextMenu {
+                        Button {
+                            editingOdometerEntry = OdometerEntrySheetItem(entry: entry)
+                        } label: {
+                            Label("Edit Reading", systemImage: "pencil")
+                        }
+
+                        Button(role: .destructive) {
+                            Task {
+                                await store.deleteOdometerEntry(id: entry.id)
+                            }
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct ServiceRecordEditorSheet: View {
+    private enum FocusField: Hashable {
+        case description
+        case category
+        case notes
+    }
+
+    @EnvironmentObject private var store: OpenDiffStore
+    @Environment(\.dismiss) private var dismiss
+
+    let vehicleId: Int64
+    let existingRecord: ServiceRecord?
+
+    @State private var kind: ServiceKind
+    @State private var date: String
+    @State private var odometerText: String
+    @State private var descriptionText: String
+    @State private var costText: String
+    @State private var category: String
+    @State private var notes: String
+    @State private var isSaving: Bool = false
+    @State private var inlineError: String?
+    @FocusState private var focusedField: FocusField?
+
+    init(vehicleId: Int64, existingRecord: ServiceRecord?, initialKind: ServiceKind = .service) {
+        self.vehicleId = vehicleId
+        self.existingRecord = existingRecord
+        _kind = State(initialValue: existingRecord?.kind ?? initialKind)
+        _date = State(initialValue: existingRecord?.date ?? todayIsoDate())
+        _odometerText = State(initialValue: existingRecord.map { String($0.odometer) } ?? "")
+        _descriptionText = State(initialValue: existingRecord?.description ?? "")
+        _costText = State(
+            initialValue: existingRecord.map { Formatting.editableDollars(fromCents: $0.costCents) } ?? ""
+        )
+        _category = State(initialValue: existingRecord?.category ?? "")
+        _notes = State(initialValue: existingRecord?.notes ?? "")
+    }
+
+    private var navigationTitleText: String {
+        if existingRecord != nil {
+            return kind == .repair ? "Edit Repair" : "Edit Service"
+        }
+        return kind == .repair ? "Add Repair" : "Add Service"
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let inlineError {
+                    Section {
+                        Text(inlineError)
+                            .foregroundStyle(.red)
+                            .font(.subheadline)
+                    }
+                }
+
+                Section("Type") {
+                    Picker("Type", selection: $kind) {
+                        Text("Service").tag(ServiceKind.service)
+                        Text("Repair").tag(ServiceKind.repair)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section(kind == .repair ? "Repair Record" : "Service Record") {
+                    TextField(
+                        kind == .repair
+                            ? "Description (e.g., Alternator Replacement)"
+                            : "Description (e.g., Oil Change)",
+                        text: $descriptionText,
+                        axis: .vertical
+                    )
+                    .lineLimit(1...)
+                    .focused($focusedField, equals: .description)
+
+                    IsoDatePickerRow(title: "Date", isoDate: $date)
+
+                    LabeledContent("Odometer (mi)") {
+                        NumericTextField(
+                            placeholder: "Required",
+                            text: $odometerText,
+                            keyboardType: .numberPad,
+                            textAlignment: .right
+                        )
+                        .openDiffNumeric()
+                    }
+
+                    LabeledContent("Cost ($)") {
+                        NumericTextField(
+                            placeholder: "e.g., 85.00",
+                            text: $costText,
+                            keyboardType: .decimalPad,
+                            textAlignment: .right
+                        )
+                        .openDiffNumeric()
+                    }
+                }
+
+                Section("Details (Optional)") {
+                    TextField(
+                        kind == .repair
+                            ? "Category (e.g., Drivetrain, Electrical)"
+                            : "Category (e.g., Maintenance, Inspection)",
+                        text: $category
+                    )
+                    .focused($focusedField, equals: .category)
+
+                    TextField("Notes", text: $notes, axis: .vertical)
+                        .lineLimit(2...)
+                        .focused($focusedField, equals: .notes)
+                }
+            }
+            .navigationTitle(navigationTitleText)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        focusedField = nil
+                        dismissKeyboard()
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .keyboard) {
+                    KeyboardDoneToolbarContent {
+                        focusedField = nil
+                        dismissKeyboard()
+                    }
+                }
+                .openDiffHideSharedKeyboardBackground()
+            }
+        }
+    }
+
+    private func save() {
+        guard !isSaving else { return }
+        focusedField = nil
+        dismissKeyboard()
+        inlineError = nil
+
+        guard let odometer = Formatting.parseOdometer(odometerText) else {
+            inlineError = "Enter a valid whole odometer reading."
+            return
+        }
+        guard let costCents = Formatting.parseCurrencyToCents(costText) else {
+            inlineError = "Enter a valid cost (e.g., 85.00)."
+            return
+        }
+
+        let trimmedDate = date.trimmingCharacters(in: .whitespacesAndNewlines)
+        let descriptionValue = descriptionText
+        let trimmedCategory = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        isSaving = true
+        Task { @MainActor in
+            do {
+                if let existingRecord {
+                    try await store.updateServiceRecord(
+                        id: existingRecord.id,
+                        input: UpdateServiceRecord(
+                            date: trimmedDate,
+                            odometer: odometer,
+                            description: descriptionValue,
+                            costCents: costCents,
+                            category: trimmedCategory.isEmpty ? nil : trimmedCategory,
+                            notes: trimmedNotes.isEmpty ? nil : trimmedNotes,
+                            kind: kind
+                        )
+                    )
+                } else {
+                    try await store.createServiceRecord(
+                        NewServiceRecord(
+                            vehicleId: vehicleId,
+                            date: trimmedDate,
+                            odometer: odometer,
+                            description: descriptionValue,
+                            costCents: costCents,
+                            category: trimmedCategory.isEmpty ? nil : trimmedCategory,
+                            notes: trimmedNotes.isEmpty ? nil : trimmedNotes,
+                            kind: kind
+                        )
+                    )
+                }
+                OpenDiffHaptics.success()
+                dismiss()
+            } catch {
+                isSaving = false
+                inlineError = store.describeError(error)
+            }
+        }
+    }
+}
+
+private struct EditOdometerEntrySheet: View {
+    @EnvironmentObject private var store: OpenDiffStore
+    @Environment(\.dismiss) private var dismiss
+
+    let entry: OdometerEntry
+
+    @State private var odometerText: String
+    @State private var date: String
+    @State private var notes: String
+    @State private var isSaving: Bool = false
+    @State private var inlineError: String?
+    @State private var isOdometerFocused: Bool = false
+    @FocusState private var isNotesFocused: Bool
+
+    init(entry: OdometerEntry) {
+        self.entry = entry
+        _odometerText = State(initialValue: String(entry.odometer))
+        _date = State(initialValue: entry.date)
+        _notes = State(initialValue: entry.notes ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let inlineError {
+                    Section {
+                        Text(inlineError)
+                            .foregroundStyle(.red)
+                            .font(.subheadline)
+                    }
+                }
+
+                Section("Odometer Reading") {
+                    LabeledContent("Odometer (mi)") {
+                        NumericTextField(
+                            placeholder: "Required",
+                            text: $odometerText,
+                            keyboardType: .numberPad,
+                            textAlignment: .right,
+                            isFocused: $isOdometerFocused
+                        )
+                        .openDiffNumeric()
+                    }
+
+                    IsoDatePickerRow(title: "Date", isoDate: $date)
+
+                    TextField("Note (Optional)", text: $notes, axis: .vertical)
+                        .lineLimit(2...)
+                        .focused($isNotesFocused)
+                }
+            }
+            .navigationTitle("Edit Odometer")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        isOdometerFocused = false
+                        isNotesFocused = false
+                        dismissKeyboard()
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .keyboard) {
+                    KeyboardDoneToolbarContent {
+                        isOdometerFocused = false
+                        isNotesFocused = false
+                        dismissKeyboard()
+                    }
+                }
+                .openDiffHideSharedKeyboardBackground()
+            }
+        }
+    }
+
+    private func save() {
+        guard !isSaving else { return }
+        isOdometerFocused = false
+        isNotesFocused = false
+        dismissKeyboard()
+        inlineError = nil
+
+        guard let odometer = Formatting.parseOdometer(odometerText) else {
+            inlineError = "Enter a valid whole odometer reading."
+            isOdometerFocused = true
+            return
+        }
+
+        let trimmedDate = date.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        isSaving = true
+        Task { @MainActor in
+            do {
+                try await store.updateOdometerEntry(
+                    id: entry.id,
+                    input: UpdateOdometerEntry(
+                        date: trimmedDate,
+                        odometer: odometer,
+                        notes: trimmedNotes.isEmpty ? nil : trimmedNotes
+                    )
+                )
+                OpenDiffHaptics.success()
+                dismiss()
+            } catch {
+                isSaving = false
+                inlineError = store.describeError(error)
+            }
+        }
+    }
+}

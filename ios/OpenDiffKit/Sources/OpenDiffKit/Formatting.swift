@@ -1,0 +1,321 @@
+import Foundation
+
+public enum Formatting {
+    public static func vehicleTitle(_ vehicle: Vehicle) -> String {
+        if let year = vehicle.year {
+            return "\(year) \(vehicle.make) \(vehicle.model)"
+        }
+        return "\(vehicle.make) \(vehicle.model)"
+    }
+
+    public static func odometer(_ value: Int64) -> String {
+        let sign = value < 0 ? "-" : ""
+        return "\(sign)\(formatGroupedUInt64(absMagnitude(value))) mi"
+    }
+
+    public static func odometerMagnitude(_ value: Int64) -> String {
+        "\(formatGroupedUInt64(absMagnitude(value))) mi"
+    }
+
+    public static func cents(_ costCents: Int64) -> String {
+        let sign = costCents < 0 ? "-" : ""
+        let absValue = absMagnitude(costCents)
+        let whole = absValue / 100
+        let frac = absValue % 100
+        let wholeStr = formatGroupedUInt64(whole)
+        let fracStr = frac < 10 ? "0\(frac)" : "\(frac)"
+        return "\(sign)$\(wholeStr).\(fracStr)"
+    }
+
+    public static func editableDollars(fromCents costCents: Int64) -> String {
+        let sign = costCents < 0 ? "-" : ""
+        let absValue = absMagnitude(costCents)
+        let whole = absValue / 100
+        let frac = absValue % 100
+        let fracStr = frac < 10 ? "0\(frac)" : "\(frac)"
+        return "\(sign)\(whole).\(fracStr)"
+    }
+
+    public static func milliunits(_ milliunits: Int64) -> String {
+        let sign = milliunits < 0 ? "-" : ""
+        let absValue = absMagnitude(milliunits)
+        let whole = absValue / 1_000
+        let frac = absValue % 1_000
+        let d1 = frac / 100
+        let d2 = (frac / 10) % 10
+        let d3 = frac % 10
+        return "\(sign)\(whole).\(d1)\(d2)\(d3)"
+    }
+
+    /// Computes effective post-tax fuel price in milliunits (`1/1000` USD/gal) using pure integer
+    /// half-up arithmetic in `opendiff-core`: `round((totalCostCents * 10_000) / volumeMilliunits)`.
+    public static func effectiveUnitPriceMilliunits(
+        totalCostCents: Int64,
+        volumeMilliunits: Int64
+    ) -> Int64? {
+        OpenDiffKit.effectiveUnitPriceMilliunits(
+            totalCostCents: totalCostCents,
+            volumeMilliunits: volumeMilliunits
+        )
+    }
+
+    public static func effectiveUnitPriceDisplay(
+        totalCostCents: Int64,
+        volumeMilliunits: Int64
+    ) -> String? {
+        effectiveUnitPriceMilliunits(
+            totalCostCents: totalCostCents,
+            volumeMilliunits: volumeMilliunits
+        ).map { "$\(milliunits($0)) /gal" }
+    }
+
+    public static func economyHundredths(_ hundredths: Int64) -> String {
+        let sign = hundredths < 0 ? "-" : ""
+        let absValue = absMagnitude(hundredths)
+        let whole = absValue / 100
+        let frac = absValue % 100
+        let fracStr = frac < 10 ? "0\(frac)" : "\(frac)"
+        return "\(sign)\(whole).\(fracStr)"
+    }
+
+    public static func importKindTitle(_ kind: ImportKind) -> String {
+        switch kind {
+        case .service:
+            return "Service Records"
+        case .repair:
+            return "Repair Records"
+        case .odometer:
+            return "Odometer Logs"
+        case .fuel:
+            return "Fuel Entries"
+        case .rule:
+            return "Maintenance Rules"
+        case .upgrade:
+            return "Modifications / Upgrades"
+        }
+    }
+
+    public static func serviceKindTitle(_ kind: ServiceKind) -> String {
+        switch kind {
+        case .service:
+            return "Service"
+        case .repair:
+            return "Repair"
+        }
+    }
+
+    /// Parses a currency string (e.g., `"45.50"`, `"$1,234.56"`, `"-10"`) into integer cents
+    /// without floating-point arithmetic. Empty/whitespace strings return `0`.
+    public static func parseCurrencyToCents(_ raw: String) -> Int64? {
+        parseScaledDecimal(raw, decimals: 2, emptyValue: 0)
+    }
+
+    /// Parses a non-empty currency string (e.g., `"48.72"`, `"$1,234.56"`) into integer cents
+    /// without floating-point arithmetic. Empty/whitespace strings return `nil`.
+    public static func parseCurrencyCents(_ raw: String) -> Int64? {
+        parseScaledDecimal(raw, decimals: 2, emptyValue: nil)
+    }
+
+    /// Parses a decimal quantity string (e.g., `"13.450"`) into integer milliunits (1/1000)
+    /// without floating-point arithmetic.
+    public static func parseDecimalToMilliunits(_ raw: String) -> Int64? {
+        parseScaledDecimal(raw, decimals: 3, emptyValue: nil)
+    }
+
+    /// Parses a decimal quantity or fuel price string (e.g., `"13.450"`, `"$3.499"`) into
+    /// integer milliunits (1/1000) without floating-point arithmetic.
+    public static func parseMilliunits(_ raw: String) -> Int64? {
+        parseDecimalToMilliunits(raw)
+    }
+
+    public static func parseOdometer(_ raw: String) -> Int64? {
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: "")
+        guard !cleaned.isEmpty else { return nil }
+        return Int64(cleaned)
+    }
+
+    /// Validates an ISO-8601 `YYYY-MM-DD` date string using pure integer calendar checks.
+    public static func parseIsoDate(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bytes = Array(trimmed.utf8)
+        guard bytes.count == 10, bytes[4] == 45, bytes[7] == 45 else {
+            return nil
+        }
+
+        func parseAsciiDigits(_ slice: ArraySlice<UInt8>) -> Int? {
+            var value = 0
+            for byte in slice {
+                guard byte >= 48 && byte <= 57 else { return nil }
+                value = value * 10 + Int(byte - 48)
+            }
+            return value
+        }
+
+        guard let year = parseAsciiDigits(bytes[0..<4]),
+              let month = parseAsciiDigits(bytes[5..<7]),
+              let day = parseAsciiDigits(bytes[8..<10]),
+              (1900...2100).contains(year),
+              (1...12).contains(month) else {
+            return nil
+        }
+
+        let isLeapYear = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+        let maxDay: Int
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12:
+            maxDay = 31
+        case 4, 6, 9, 11:
+            maxDay = 30
+        case 2:
+            maxDay = isLeapYear ? 29 : 28
+        default:
+            return nil
+        }
+
+        guard (1...maxDay).contains(day) else {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// Converts a validated ISO-8601 `YYYY-MM-DD` string into a local-noon `Date` in `calendar`
+    /// so SwiftUI `DatePicker` controls never exhibit midnight timezone/DST day-shift bugs.
+    public static func date(fromIsoDate raw: String, calendar: Calendar = .current) -> Date? {
+        guard let normalized = parseIsoDate(raw) else {
+            return nil
+        }
+        let bytes = Array(normalized.utf8)
+
+        func parseAsciiDigits(_ slice: ArraySlice<UInt8>) -> Int {
+            var value = 0
+            for byte in slice {
+                value = value * 10 + Int(byte - 48)
+            }
+            return value
+        }
+
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+
+        var components = DateComponents()
+        components.calendar = gregorian
+        components.timeZone = calendar.timeZone
+        components.year = parseAsciiDigits(bytes[0..<4])
+        components.month = parseAsciiDigits(bytes[5..<7])
+        components.day = parseAsciiDigits(bytes[8..<10])
+        components.hour = 12
+        components.minute = 0
+        components.second = 0
+        return gregorian.date(from: components)
+    }
+
+    /// Formats a `Date` strictly as an ASCII ISO-8601 `YYYY-MM-DD` string in `calendar`.
+    public static func isoDate(from date: Date, calendar: Calendar = .current) -> String {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+
+        let components = gregorian.dateComponents([.year, .month, .day], from: date)
+        let year = max(0, min(9999, components.year ?? 1970))
+        let month = max(1, min(12, components.month ?? 1))
+        let day = max(1, min(31, components.day ?? 1))
+        return "\(zeroPad(year, width: 4))-\(zeroPad(month, width: 2))-\(zeroPad(day, width: 2))"
+    }
+
+    private static func zeroPad(_ value: Int, width: Int) -> String {
+        let raw = String(value)
+        if raw.count >= width {
+            return raw
+        }
+        return String(repeating: "0", count: width - raw.count) + raw
+    }
+
+    private static func absMagnitude(_ value: Int64) -> UInt64 {
+        value < 0 ? UInt64(bitPattern: ~value) &+ 1 : UInt64(value)
+    }
+
+    private static func formatGroupedUInt64(_ value: UInt64) -> String {
+        let digits = Array(String(value))
+        var result = ""
+        result.reserveCapacity(digits.count + (digits.count - 1) / 3)
+        for (index, ch) in digits.enumerated() {
+            if index > 0 && (digits.count - index) % 3 == 0 {
+                result.append(",")
+            }
+            result.append(ch)
+        }
+        return result
+    }
+
+    private static func parseScaledDecimal(_ raw: String, decimals: Int, emptyValue: Int64?) -> Int64? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return emptyValue
+        }
+
+        var text = trimmed
+            .replacingOccurrences(of: "$", with: "")
+            .replacingOccurrences(of: ",", with: "")
+        guard !text.isEmpty else { return nil }
+
+        var sign: Int64 = 1
+        if text.hasPrefix("-") {
+            sign = -1
+            text.removeFirst()
+        } else if text.hasPrefix("+") {
+            text.removeFirst()
+        }
+        guard !text.isEmpty else { return nil }
+
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count <= 2 else { return nil }
+
+        let wholePart = String(parts[0])
+        let fracPart = parts.count == 2 ? String(parts[1]) : ""
+        guard !(wholePart.isEmpty && fracPart.isEmpty) else { return nil }
+        guard wholePart.allSatisfy(\.isASCII) && wholePart.allSatisfy(\.isNumber) else { return nil }
+        guard fracPart.allSatisfy(\.isASCII) && fracPart.allSatisfy(\.isNumber) else { return nil }
+
+        let wholeVal: Int64
+        if wholePart.isEmpty {
+            wholeVal = 0
+        } else if let parsed = Int64(wholePart) {
+            wholeVal = parsed
+        } else {
+            return nil
+        }
+
+        var scale: Int64 = 1
+        for _ in 0..<decimals {
+            scale *= 10
+        }
+
+        let zeroAscii = Character("0").asciiValue ?? 48
+        let digits = Array(fracPart)
+        var fracVal: Int64 = 0
+        for idx in 0..<decimals {
+            let digit: Int64
+            if idx < digits.count, let ascii = digits[idx].asciiValue {
+                digit = Int64(ascii - zeroAscii)
+            } else {
+                digit = 0
+            }
+            fracVal = fracVal * 10 + digit
+        }
+        if digits.count > decimals, let ascii = digits[decimals].asciiValue {
+            let roundDigit = Int64(ascii - zeroAscii)
+            if roundDigit >= 5 {
+                fracVal += 1
+            }
+        }
+
+        let (scaledWhole, wholeOverflow) = wholeVal.multipliedReportingOverflow(by: scale)
+        guard !wholeOverflow else { return nil }
+        let (magnitude, addOverflow) = scaledWhole.addingReportingOverflow(fracVal)
+        guard !addOverflow else { return nil }
+        let (signedValue, signOverflow) = magnitude.multipliedReportingOverflow(by: sign)
+        guard !signOverflow else { return nil }
+        return signedValue
+    }
+}

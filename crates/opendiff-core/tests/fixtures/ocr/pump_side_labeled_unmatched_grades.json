@@ -1,0 +1,58 @@
+[
+  {
+    "text": "Sale $",
+    "x_milli": 100,
+    "y_milli": 710,
+    "width_milli": 185,
+    "height_milli": 38,
+    "confidence_milli": 980
+  },
+  {
+    "text": "119.50",
+    "x_milli": 520,
+    "y_milli": 685,
+    "width_milli": 350,
+    "height_milli": 102,
+    "confidence_milli": 990
+  },
+  {
+    "text": "Gallons",
+    "x_milli": 100,
+    "y_milli": 540,
+    "width_milli": 205,
+    "height_milli": 38,
+    "confidence_milli": 980
+  },
+  {
+    "text": "24.098",
+    "x_milli": 520,
+    "y_milli": 515,
+    "width_milli": 350,
+    "height_milli": 102,
+    "confidence_milli": 990
+  },
+  {
+    "text": "4.899",
+    "x_milli": 95,
+    "y_milli": 235,
+    "width_milli": 175,
+    "height_milli": 42,
+    "confidence_milli": 965
+  },
+  {
+    "text": "5.099",
+    "x_milli": 410,
+    "y_milli": 235,
+    "width_milli": 175,
+    "height_milli": 42,
+    "confidence_milli": 965
+  },
+  {
+    "text": "5.259",
+    "x_milli": 725,
+    "y_milli": 235,
+    "width_milli": 175,
+    "height_milli": 42,
+    "confidence_milli": 965
+  }
+]

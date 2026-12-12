@@ -1,0 +1,82 @@
+[
+  {
+    "text": "CAR WASH $9.99 BUY 2 COFFEE DEALS",
+    "x_milli": 80,
+    "y_milli": 910,
+    "width_milli": 840,
+    "height_milli": 22,
+    "confidence_milli": 920
+  },
+  {
+    "text": "THIS SALE",
+    "x_milli": 140,
+    "y_milli": 790,
+    "width_milli": 240,
+    "height_milli": 28,
+    "confidence_milli": 970
+  },
+  {
+    "text": "$",
+    "x_milli": 140,
+    "y_milli": 680,
+    "width_milli": 45,
+    "height_milli": 95,
+    "confidence_milli": 990
+  },
+  {
+    "text": "48.72",
+    "x_milli": 195,
+    "y_milli": 680,
+    "width_milli": 280,
+    "height_milli": 95,
+    "confidence_milli": 990
+  },
+  {
+    "text": "GALLONS",
+    "x_milli": 140,
+    "y_milli": 615,
+    "width_milli": 220,
+    "height_milli": 26,
+    "confidence_milli": 970
+  },
+  {
+    "text": "13.924",
+    "x_milli": 140,
+    "y_milli": 510,
+    "width_milli": 320,
+    "height_milli": 95,
+    "confidence_milli": 990
+  },
+  {
+    "text": "87 $3.19 9/10",
+    "x_milli": 60,
+    "y_milli": 220,
+    "width_milli": 180,
+    "height_milli": 32,
+    "confidence_milli": 950
+  },
+  {
+    "text": "89 $3.49 9/10",
+    "x_milli": 280,
+    "y_milli": 220,
+    "width_milli": 180,
+    "height_milli": 32,
+    "confidence_milli": 950
+  },
+  {
+    "text": "93 $3.89 9/10",
+    "x_milli": 500,
+    "y_milli": 220,
+    "width_milli": 180,
+    "height_milli": 32,
+    "confidence_milli": 950
+  },
+  {
+    "text": "DIESEL $3.99 9/10",
+    "x_milli": 720,
+    "y_milli": 220,
+    "width_milli": 210,
+    "height_milli": 32,
+    "confidence_milli": 950
+  }
+]

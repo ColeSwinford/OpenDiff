@@ -1,0 +1,106 @@
+[
+  {
+    "text": "SUNSET STATION #42",
+    "x_milli": 220,
+    "y_milli": 930,
+    "width_milli": 560,
+    "height_milli": 30,
+    "confidence_milli": 985
+  },
+  {
+    "text": "DATE 05/18/2026",
+    "x_milli": 110,
+    "y_milli": 850,
+    "width_milli": 330,
+    "height_milli": 24,
+    "confidence_milli": 980
+  },
+  {
+    "text": "6.585 GAL @ $2.999/GAL",
+    "x_milli": 110,
+    "y_milli": 750,
+    "width_milli": 660,
+    "height_milli": 26,
+    "confidence_milli": 990
+  },
+  {
+    "text": "SUBTOTAL",
+    "x_milli": 110,
+    "y_milli": 650,
+    "width_milli": 220,
+    "height_milli": 25,
+    "confidence_milli": 990
+  },
+  {
+    "text": "$19.75",
+    "x_milli": 700,
+    "y_milli": 650,
+    "width_milli": 170,
+    "height_milli": 25,
+    "confidence_milli": 990
+  },
+  {
+    "text": "TAX",
+    "x_milli": 110,
+    "y_milli": 595,
+    "width_milli": 95,
+    "height_milli": 25,
+    "confidence_milli": 985
+  },
+  {
+    "text": "$0.00",
+    "x_milli": 720,
+    "y_milli": 595,
+    "width_milli": 150,
+    "height_milli": 25,
+    "confidence_milli": 985
+  },
+  {
+    "text": "TOTAL",
+    "x_milli": 110,
+    "y_milli": 515,
+    "width_milli": 160,
+    "height_milli": 32,
+    "confidence_milli": 995
+  },
+  {
+    "text": "$19.75",
+    "x_milli": 690,
+    "y_milli": 515,
+    "width_milli": 180,
+    "height_milli": 32,
+    "confidence_milli": 995
+  },
+  {
+    "text": "CASH",
+    "x_milli": 110,
+    "y_milli": 430,
+    "width_milli": 140,
+    "height_milli": 28,
+    "confidence_milli": 990
+  },
+  {
+    "text": "$20.00",
+    "x_milli": 690,
+    "y_milli": 430,
+    "width_milli": 180,
+    "height_milli": 28,
+    "confidence_milli": 990
+  },
+  {
+    "text": "CHANGE",
+    "x_milli": 110,
+    "y_milli": 365,
+    "width_milli": 190,
+    "height_milli": 28,
+    "confidence_milli": 990
+  },
+  {
+    "text": "$0.25",
+    "x_milli": 715,
+    "y_milli": 365,
+    "width_milli": 155,
+    "height_milli": 28,
+    "confidence_milli": 990
+  }
+]

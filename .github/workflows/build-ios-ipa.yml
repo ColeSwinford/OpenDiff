@@ -1,0 +1,66 @@
+name: Build Unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-ipa:
+    name: Build Unsigned iOS IPA
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '27.x'
+
+      - name: Verify Xcode version
+        run: xcodebuild -version
+
+      - name: Install iOS Rust target and XcodeGen
+        run: |
+          rustup target add aarch64-apple-ios
+          brew install xcodegen
+
+      - name: Cache Rust dependencies and target artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build OpenDiffFFI XCFramework
+        run: bash scripts/build-xcframework.sh --device-only
+
+      - name: Generate Xcode project
+        working-directory: ios/OpenDiff
+        run: xcodegen generate
+
+      - name: Build unsigned iOS archive
+        run: |
+          xcodebuild archive \
+            -project ios/OpenDiff/OpenDiff.xcodeproj \
+            -scheme OpenDiff \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/OpenDiff.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf Payload OpenDiff-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/OpenDiff.xcarchive/Products/Applications/OpenDiff.app Payload/
+          zip -r -y OpenDiff-unsigned.ipa Payload
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenDiff-unsigned.ipa
+          path: OpenDiff-unsigned.ipa
+          if-no-files-found: error

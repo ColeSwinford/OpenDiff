@@ -1,0 +1,82 @@
+[
+  {
+    "text": "APEX FUEL #108",
+    "x_milli": 250,
+    "y_milli": 920,
+    "width_milli": 500,
+    "height_milli": 32,
+    "confidence_milli": 980
+  },
+  {
+    "text": "DATE 04/12/2026",
+    "x_milli": 120,
+    "y_milli": 840,
+    "width_milli": 340,
+    "height_milli": 24,
+    "confidence_milli": 980
+  },
+  {
+    "text": "ODO 64210",
+    "x_milli": 560,
+    "y_milli": 840,
+    "width_milli": 240,
+    "height_milli": 24,
+    "confidence_milli": 975
+  },
+  {
+    "text": "12.500 GAL @ $3.587/GAL",
+    "x_milli": 120,
+    "y_milli": 720,
+    "width_milli": 680,
+    "height_milli": 26,
+    "confidence_milli": 990
+  },
+  {
+    "text": "SUBTOTAL",
+    "x_milli": 120,
+    "y_milli": 620,
+    "width_milli": 220,
+    "height_milli": 26,
+    "confidence_milli": 990
+  },
+  {
+    "text": "$44.84",
+    "x_milli": 680,
+    "y_milli": 620,
+    "width_milli": 180,
+    "height_milli": 26,
+    "confidence_milli": 990
+  },
+  {
+    "text": "TAX",
+    "x_milli": 120,
+    "y_milli": 560,
+    "width_milli": 100,
+    "height_milli": 26,
+    "confidence_milli": 985
+  },
+  {
+    "text": "$3.90",
+    "x_milli": 700,
+    "y_milli": 560,
+    "width_milli": 160,
+    "height_milli": 26,
+    "confidence_milli": 985
+  },
+  {
+    "text": "AMOUNT CHARGED",
+    "x_milli": 120,
+    "y_milli": 480,
+    "width_milli": 360,
+    "height_milli": 34,
+    "confidence_milli": 995
+  },
+  {
+    "text": "$48.74",
+    "x_milli": 650,
+    "y_milli": 480,
+    "width_milli": 210,
+    "height_milli": 34,
+    "confidence_milli": 995
+  }
+]
