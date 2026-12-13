@@ -3,6 +3,10 @@ name: Build Unsigned iOS IPA
 on:
   workflow_dispatch:
 
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -21,23 +25,46 @@ jobs:
       - name: Verify Xcode version
         run: xcodebuild -version
 
-      - name: Install iOS Rust target and XcodeGen
-        run: |
-          rustup target add aarch64-apple-ios
-          brew install xcodegen
+      - name: Cache OpenDiffFFI XCFramework
+        id: xcframework-cache
+        uses: actions/cache@v4
+        with:
+          path: ios/OpenDiffKit/Frameworks/OpenDiffFFI.xcframework
+          key: xcframework-${{ runner.os }}-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/build-xcframework.sh') }}
+
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Install iOS Rust target
+        if: steps.xcframework-cache.outputs.cache-hit != 'true'
+        run: rustup target add aarch64-apple-ios
 
       - name: Cache Rust dependencies and target artifacts
+        if: steps.xcframework-cache.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@v2
         with:
           cache-targets: true
+          cache-workspace-crates: "true"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build OpenDiffFFI XCFramework
+        if: steps.xcframework-cache.outputs.cache-hit != 'true'
         run: bash scripts/build-xcframework.sh --device-only
 
       - name: Generate Xcode project
         working-directory: ios/OpenDiff
         run: xcodegen generate
+
+      - name: Cache Xcode DerivedData
+        uses: actions/cache@v4
+        with:
+          path: .derivedData
+          key: deriveddata-${{ runner.os }}-${{ hashFiles('ios/**', 'Cargo.lock') }}
+          restore-keys: |
+            deriveddata-${{ runner.os }}-
 
       - name: Build unsigned iOS archive
         run: |
@@ -46,7 +73,12 @@ jobs:
             -scheme OpenDiff \
             -configuration Release \
             -destination "generic/platform=iOS" \
+            -derivedDataPath .derivedData \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
             -archivePath build/OpenDiff.xcarchive \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_IDENTITY=""
@@ -64,4 +96,5 @@ jobs:
           name: OpenDiff-unsigned.ipa
           path: OpenDiff-unsigned.ipa
           retention-days: 5
+          compression-level: 0
           if-no-files-found: error

@@ -4,31 +4,103 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - 'LICENSE'
   pull_request:
     branches:
       - main
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - 'LICENSE'
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  rust-workspace:
-    name: Format, Lint & Test (ubuntu-latest)
+  rust:
+    name: Rust Format, Lint & Test (ubuntu-latest)
     runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           components: rustfmt, clippy
+
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: "true"
+
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+
       - name: Check formatting
         run: cargo fmt --all -- --check
+
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+
       - name: Run unit & integration tests
         run: cargo test --workspace
+
+  swift:
+    name: Swift OpenDiffKit Tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: "true"
+
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+
+      - name: Build opendiff-ffi (debug)
+        run: cargo build -p opendiff-ffi
+
+      - name: Cache Swift toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/swiftly
+            ~/.swiftly
+            ${{ runner.tool_cache }}/swift
+          key: swift-toolchain-${{ runner.os }}-6.0
+          restore-keys: |
+            swift-toolchain-${{ runner.os }}-
+
+      - name: Set up Swift
+        uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: "6.0"
+
+      - name: Verify Swift version
+        run: swift --version
+
+      - name: Cache OpenDiffKit SwiftPM build
+        uses: actions/cache@v4
+        with:
+          path: ios/OpenDiffKit/.build
+          key: swift-build-${{ runner.os }}-${{ hashFiles('ios/OpenDiffKit/Package.swift', 'ios/OpenDiffKit/Sources/**', 'ios/OpenDiffKit/Tests/**', 'Cargo.lock') }}
+          restore-keys: |
+            swift-build-${{ runner.os }}-
+
+      - name: Run OpenDiffKit XCTests
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/target/debug
+        run: swift test --package-path ios/OpenDiffKit

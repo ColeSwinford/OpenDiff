@@ -23,6 +23,8 @@ fi
 
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 
+export HOMEBREW_NO_AUTO_UPDATE=1
+export HOMEBREW_NO_INSTALL_CLEANUP=1
 command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
 bash scripts/build-xcframework.sh
