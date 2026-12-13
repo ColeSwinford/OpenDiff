@@ -639,7 +639,7 @@ private struct MaintenanceRuleEditorSheet: View {
 
     private var liveEvaluation: MaintenanceEvaluation? {
         guard let existingRule else { return nil }
-        return store.maintenanceEvaluations.first { $0.rule.id == existingRule.id }
+        return store.maintenanceEvaluation(id: existingRule.id)
     }
 
     private var hasValidOdometerInterval: Bool {
@@ -759,7 +759,27 @@ private struct MaintenanceRuleEditorSheet: View {
                             DueStatusBadge(status: liveEvaluation.status)
                         }
 
-                        let countdown = Formatting.visibleCountdownMetrics(for: liveEvaluation)
+                        let previewRule = MaintenanceRule(
+                            id: liveEvaluation.rule.id,
+                            vehicleId: liveEvaluation.rule.vehicleId,
+                            name: liveEvaluation.rule.name,
+                            intervalOdometer: liveEvaluation.rule.intervalOdometer,
+                            intervalDays: liveEvaluation.rule.intervalDays,
+                            lastCompletedDate: liveEvaluation.rule.lastCompletedDate,
+                            lastCompletedOdometer: liveEvaluation.rule.lastCompletedOdometer,
+                            notes: liveEvaluation.rule.notes,
+                            notificationsEnabled: liveEvaluation.rule.notificationsEnabled,
+                            countdownDisplay: countdownDisplay
+                        )
+                        let previewEvaluation = MaintenanceEvaluation(
+                            rule: previewRule,
+                            status: liveEvaluation.status,
+                            dueOdometer: liveEvaluation.dueOdometer,
+                            odometerRemaining: liveEvaluation.odometerRemaining,
+                            dueDate: liveEvaluation.dueDate,
+                            daysRemaining: liveEvaluation.daysRemaining
+                        )
+                        let countdown = Formatting.visibleCountdownMetrics(for: previewEvaluation)
                         if !countdown.isEmpty {
                             HStack(spacing: 16) {
                                 if let odomRemaining = countdown.odometerRemaining {
@@ -972,6 +992,16 @@ private struct MaintenanceRuleEditorSheet: View {
             Task {
                 notificationStatus = await MaintenanceNotificationScheduler.shared.authorizationStatus()
                 await store.syncNotificationsAfterPermissionChange()
+            }
+        }
+        .onChange(of: liveEvaluation?.rule) { _, updatedRule in
+            guard let updatedRule else { return }
+            lastCompletedOdometerText = updatedRule.lastCompletedOdometer.map(String.init) ?? ""
+            if let updatedDate = updatedRule.lastCompletedDate {
+                hasLastCompletedDate = true
+                lastCompletedDate = updatedDate
+            } else {
+                hasLastCompletedDate = false
             }
         }
         .toolbar {

@@ -1635,6 +1635,94 @@ final class OpenDiffClientTests: XCTestCase {
         XCTAssertEqual(zeroMileVehicle.snapshot.activeSnapshot?.odometerEntries.first?.odometer, 0)
         _ = try await worker.deleteVehicle(id: zeroMileVehicle.value.id, referenceDate: "2026-05-15")
 
+        // (a) Creating a vehicle with an initial odometer and starter rules produces non-nil odometerRemaining immediately.
+        let starterSetup = try await worker.createVehicleWithOnboardingSetup(
+            NewVehicle(
+                year: 2024,
+                make: "Mazda",
+                model: "3",
+                licensePlate: "START-1",
+                vin: nil,
+                notes: nil,
+                icon: OpenDiffClient.defaultVehicleIcon,
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            initialOdometer: 25_000,
+            anchorDate: "2026-05-15",
+            baselineRules: [
+                OnboardingBaselineRuleSeed(
+                    title: "Engine Oil & Filter",
+                    description: "Starter rule",
+                    intervalMiles: 5_000,
+                    intervalDays: 180,
+                    lastCompletedOdometer: nil,
+                    lastCompletedDate: "2026-05-15",
+                    notificationsEnabled: true,
+                    countdownDisplay: .both
+                ),
+            ]
+        )
+        let starterEval = try XCTUnwrap(starterSetup.snapshot.activeSnapshot?.maintenanceStatuses.first)
+        XCTAssertEqual(starterSetup.snapshot.activeSnapshot?.currentOdometer, 25_000)
+        XCTAssertEqual(starterEval.rule.lastCompletedOdometer, 25_000)
+        XCTAssertEqual(starterEval.odometerRemaining, 5_000)
+        XCTAssertEqual(starterSetup.preparedVehicleState?.currentOdometerText, "25,000 mi")
+        XCTAssertEqual(starterSetup.preparedVehicleState?.maintenanceRows.first?.odometerCountdownText, "5,000 mi left")
+        _ = try await worker.deleteVehicle(id: starterSetup.value.id, referenceDate: "2026-05-15")
+
+        // (b) Creating a mileage rule before any odometer, then logging two odometer readings,
+        // anchors lastCompletedOdometer once and counts down odometerRemaining accurately.
+        let deferredCar = try await worker.createVehicle(
+            NewVehicle(
+                year: 2023,
+                make: "Honda",
+                model: "Accord",
+                licensePlate: "DEFER-1",
+                vin: nil,
+                notes: nil,
+                icon: OpenDiffClient.defaultVehicleIcon,
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            referenceDate: "2026-05-15"
+        ).value
+        let deferredRuleStep = try await worker.createMaintenanceRule(
+            NewMaintenanceRule(
+                vehicleId: deferredCar.id,
+                name: "Tire Rotation",
+                intervalOdometer: 6_000,
+                intervalDays: nil,
+                lastCompletedDate: nil,
+                lastCompletedOdometer: nil,
+                notes: nil,
+                notificationsEnabled: true,
+                countdownDisplay: .miles
+            ),
+            referenceDate: "2026-05-15"
+        )
+        XCTAssertNil(deferredRuleStep.value.lastCompletedOdometer)
+        XCTAssertNil(deferredRuleStep.snapshot.activeSnapshot?.maintenanceStatuses.first?.odometerRemaining)
+
+        let firstOdomStep = try await worker.createOdometerEntry(
+            NewOdometerEntry(vehicleId: deferredCar.id, date: "2026-05-16", odometer: 10_000, notes: nil),
+            referenceDate: "2026-05-16"
+        )
+        let evalAfterFirstOdom = try XCTUnwrap(firstOdomStep.snapshot.activeSnapshot?.maintenanceStatuses.first)
+        XCTAssertEqual(evalAfterFirstOdom.rule.lastCompletedOdometer, 10_000)
+        XCTAssertEqual(evalAfterFirstOdom.odometerRemaining, 6_000)
+        XCTAssertEqual(firstOdomStep.preparedVehicleState?.currentOdometerText, "10,000 mi")
+        XCTAssertEqual(firstOdomStep.preparedVehicleState?.upcomingMaintenanceRows.first?.odometerCountdownText, "6,000 mi left")
+
+        let secondOdomStep = try await worker.createOdometerEntry(
+            NewOdometerEntry(vehicleId: deferredCar.id, date: "2026-06-01", odometer: 11_400, notes: nil),
+            referenceDate: "2026-06-01"
+        )
+        let evalAfterSecondOdom = try XCTUnwrap(secondOdomStep.snapshot.activeSnapshot?.maintenanceStatuses.first)
+        XCTAssertEqual(evalAfterSecondOdom.rule.lastCompletedOdometer, 10_000)
+        XCTAssertEqual(evalAfterSecondOdom.odometerRemaining, 4_600)
+        XCTAssertEqual(secondOdomStep.preparedVehicleState?.currentOdometerText, "11,400 mi")
+        XCTAssertEqual(secondOdomStep.preparedVehicleState?.upcomingMaintenanceRows.first?.odometerCountdownText, "4,600 mi left")
+
+        _ = try await worker.deleteVehicle(id: deferredCar.id, referenceDate: "2026-06-01")
         _ = try await worker.deleteVehicle(id: secondVehicle.id, referenceDate: "2026-05-15")
         let afterDeletingAll = try await worker.deleteVehicle(id: car.id, referenceDate: "2026-05-15")
         XCTAssertTrue(afterDeletingAll.snapshot.vehicles.isEmpty)

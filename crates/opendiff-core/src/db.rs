@@ -571,7 +571,8 @@ impl Database {
     pub fn create_service_record(&self, input: &NewServiceRecord) -> Result<ServiceRecord> {
         input.validate()?;
         self.ensure_vehicle_exists(input.vehicle_id)?;
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO service_records
              (vehicle_id, date, odometer, description, cost_cents, category, notes, kind)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -586,7 +587,9 @@ impl Database {
                 input.kind.as_str(),
             ],
         )?;
-        let id = self.conn.last_insert_rowid();
+        let id = tx.last_insert_rowid();
+        Self::anchor_uninitialized_mileage_rules_on(&tx, input.vehicle_id)?;
+        tx.commit()?;
         self.get_service_record(id)
     }
 
@@ -629,7 +632,14 @@ impl Database {
         input: &UpdateServiceRecord,
     ) -> Result<ServiceRecord> {
         input.validate()?;
-        let affected = self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        let vehicle_id = Self::lookup_vehicle_id_on(
+            &tx,
+            "SELECT vehicle_id FROM service_records WHERE id = ?1",
+            "ServiceRecord",
+            id,
+        )?;
+        tx.execute(
             "UPDATE service_records
              SET date = ?1, odometer = ?2, description = ?3, cost_cents = ?4, category = ?5, notes = ?6, kind = ?7
              WHERE id = ?8",
@@ -644,12 +654,8 @@ impl Database {
                 id,
             ],
         )?;
-        if affected == 0 {
-            return Err(OpenDiffError::NotFound {
-                entity: "ServiceRecord",
-                id,
-            });
-        }
+        Self::anchor_uninitialized_mileage_rules_on(&tx, vehicle_id)?;
+        tx.commit()?;
         self.get_service_record(id)
     }
 
@@ -673,12 +679,15 @@ impl Database {
     pub fn create_odometer_entry(&self, input: &NewOdometerEntry) -> Result<OdometerEntry> {
         input.validate()?;
         self.ensure_vehicle_exists(input.vehicle_id)?;
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO odometer_entries (vehicle_id, date, odometer, notes)
              VALUES (?1, ?2, ?3, ?4)",
             params![input.vehicle_id, input.date, input.odometer, input.notes],
         )?;
-        let id = self.conn.last_insert_rowid();
+        let id = tx.last_insert_rowid();
+        Self::anchor_uninitialized_mileage_rules_on(&tx, input.vehicle_id)?;
+        tx.commit()?;
         self.get_odometer_entry(id)
     }
 
@@ -721,18 +730,21 @@ impl Database {
         input: &UpdateOdometerEntry,
     ) -> Result<OdometerEntry> {
         input.validate()?;
-        let affected = self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        let vehicle_id = Self::lookup_vehicle_id_on(
+            &tx,
+            "SELECT vehicle_id FROM odometer_entries WHERE id = ?1",
+            "OdometerEntry",
+            id,
+        )?;
+        tx.execute(
             "UPDATE odometer_entries
              SET date = ?1, odometer = ?2, notes = ?3
              WHERE id = ?4",
             params![input.date, input.odometer, input.notes, id],
         )?;
-        if affected == 0 {
-            return Err(OpenDiffError::NotFound {
-                entity: "OdometerEntry",
-                id,
-            });
-        }
+        Self::anchor_uninitialized_mileage_rules_on(&tx, vehicle_id)?;
+        tx.commit()?;
         self.get_odometer_entry(id)
     }
 
@@ -756,7 +768,8 @@ impl Database {
     pub fn create_fuel_entry(&self, input: &NewFuelEntry) -> Result<FuelEntry> {
         input.validate()?;
         self.ensure_vehicle_exists(input.vehicle_id)?;
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO fuel_entries
              (vehicle_id, date, odometer, fuel_milliunits, cost_cents, is_full_tank, missed_fill_up, notes)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -771,7 +784,11 @@ impl Database {
                 input.notes,
             ],
         )?;
-        let id = self.conn.last_insert_rowid();
+        let id = tx.last_insert_rowid();
+        if input.odometer.is_some() {
+            Self::anchor_uninitialized_mileage_rules_on(&tx, input.vehicle_id)?;
+        }
+        tx.commit()?;
         self.get_fuel_entry(id)
     }
 
@@ -810,7 +827,14 @@ impl Database {
 
     pub fn update_fuel_entry(&self, id: i64, input: &UpdateFuelEntry) -> Result<FuelEntry> {
         input.validate()?;
-        let affected = self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        let vehicle_id = Self::lookup_vehicle_id_on(
+            &tx,
+            "SELECT vehicle_id FROM fuel_entries WHERE id = ?1",
+            "FuelEntry",
+            id,
+        )?;
+        tx.execute(
             "UPDATE fuel_entries
              SET date = ?1, odometer = ?2, fuel_milliunits = ?3, cost_cents = ?4,
                  is_full_tank = ?5, missed_fill_up = ?6, notes = ?7
@@ -826,12 +850,10 @@ impl Database {
                 id,
             ],
         )?;
-        if affected == 0 {
-            return Err(OpenDiffError::NotFound {
-                entity: "FuelEntry",
-                id,
-            });
+        if input.odometer.is_some() {
+            Self::anchor_uninitialized_mileage_rules_on(&tx, vehicle_id)?;
         }
+        tx.commit()?;
         self.get_fuel_entry(id)
     }
 
@@ -852,27 +874,49 @@ impl Database {
     // Maintenance Rules
     // -------------------------------------------------------------------------
 
+    fn lookup_vehicle_id_on(
+        conn: &Connection,
+        sql: &str,
+        entity: &'static str,
+        id: i64,
+    ) -> Result<i64> {
+        let mut stmt = conn.prepare_cached(sql)?;
+        stmt.query_row(params![id], |row| row.get(0))
+            .optional()?
+            .ok_or(OpenDiffError::NotFound { entity, id })
+    }
+
+    fn resolve_last_completed_odometer_on(
+        conn: &Connection,
+        vehicle_id: i64,
+        interval_odometer: Option<i64>,
+        last_completed_odometer: Option<i64>,
+    ) -> Result<Option<i64>> {
+        if interval_odometer.is_some() && last_completed_odometer.is_none() {
+            Self::current_odometer_on(conn, vehicle_id)
+        } else {
+            Ok(last_completed_odometer)
+        }
+    }
+
+    fn anchor_uninitialized_mileage_rules_on(conn: &Connection, vehicle_id: i64) -> Result<()> {
+        if let Some(current_odom) = Self::current_odometer_on(conn, vehicle_id)? {
+            let mut stmt = conn.prepare_cached(
+                "UPDATE maintenance_rules
+                 SET last_completed_odometer = ?1
+                 WHERE vehicle_id = ?2
+                   AND interval_odometer IS NOT NULL
+                   AND last_completed_odometer IS NULL",
+            )?;
+            stmt.execute(params![current_odom, vehicle_id])?;
+        }
+        Ok(())
+    }
+
     pub fn create_maintenance_rule(&self, input: &NewMaintenanceRule) -> Result<MaintenanceRule> {
         input.validate()?;
         self.ensure_vehicle_exists(input.vehicle_id)?;
-        self.conn.execute(
-            "INSERT INTO maintenance_rules
-             (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                input.vehicle_id,
-                input.name,
-                input.interval_odometer,
-                input.interval_days,
-                input.last_completed_date,
-                input.last_completed_odometer,
-                input.notes,
-                input.notifications_enabled,
-                input.countdown_display.as_str(),
-            ],
-        )?;
-        let id = self.conn.last_insert_rowid();
-        self.get_maintenance_rule(id)
+        Self::insert_maintenance_rule_on(&self.conn, input)
     }
 
     fn get_maintenance_rule_on(conn: &Connection, id: i64) -> Result<MaintenanceRule> {
@@ -923,7 +967,20 @@ impl Database {
         input: &UpdateMaintenanceRule,
     ) -> Result<MaintenanceRule> {
         input.validate()?;
-        let affected = self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        let vehicle_id = Self::lookup_vehicle_id_on(
+            &tx,
+            "SELECT vehicle_id FROM maintenance_rules WHERE id = ?1",
+            "MaintenanceRule",
+            id,
+        )?;
+        let resolved_last_odom = Self::resolve_last_completed_odometer_on(
+            &tx,
+            vehicle_id,
+            input.interval_odometer,
+            input.last_completed_odometer,
+        )?;
+        tx.execute(
             "UPDATE maintenance_rules
              SET name = ?1, interval_odometer = ?2, interval_days = ?3,
                  last_completed_date = ?4, last_completed_odometer = ?5, notes = ?6,
@@ -934,20 +991,16 @@ impl Database {
                 input.interval_odometer,
                 input.interval_days,
                 input.last_completed_date,
-                input.last_completed_odometer,
+                resolved_last_odom,
                 input.notes,
                 input.notifications_enabled,
                 input.countdown_display.as_str(),
                 id,
             ],
         )?;
-        if affected == 0 {
-            return Err(OpenDiffError::NotFound {
-                entity: "MaintenanceRule",
-                id,
-            });
-        }
-        self.get_maintenance_rule(id)
+        let updated = Self::get_maintenance_rule_on(&tx, id)?;
+        tx.commit()?;
+        Ok(updated)
     }
 
     pub fn delete_maintenance_rule(&self, id: i64) -> Result<()> {
@@ -997,6 +1050,12 @@ impl Database {
         input: &NewMaintenanceRule,
     ) -> Result<MaintenanceRule> {
         input.validate()?;
+        let resolved_last_odom = Self::resolve_last_completed_odometer_on(
+            conn,
+            input.vehicle_id,
+            input.interval_odometer,
+            input.last_completed_odometer,
+        )?;
         {
             let mut stmt = conn.prepare_cached(
                 "INSERT INTO maintenance_rules
@@ -1009,7 +1068,7 @@ impl Database {
                 input.interval_odometer,
                 input.interval_days,
                 input.last_completed_date,
-                input.last_completed_odometer,
+                resolved_last_odom,
                 input.notes,
                 input.notifications_enabled,
                 input.countdown_display.as_str(),
@@ -1064,10 +1123,16 @@ impl Database {
     pub fn create_modification(&self, input: &NewModification) -> Result<Modification> {
         input.validate()?;
         self.ensure_vehicle_exists(input.vehicle_id)?;
+        let tx = self.conn.unchecked_transaction()?;
         if let Some(rule_id) = input.maintenance_rule_id {
-            Self::ensure_maintenance_rule_for_vehicle(&self.conn, input.vehicle_id, rule_id)?;
+            Self::ensure_maintenance_rule_for_vehicle(&tx, input.vehicle_id, rule_id)?;
         }
-        Self::insert_modification_on(&self.conn, input, input.maintenance_rule_id)
+        let created = Self::insert_modification_on(&tx, input, input.maintenance_rule_id)?;
+        if input.install_odometer.is_some() {
+            Self::anchor_uninitialized_mileage_rules_on(&tx, input.vehicle_id)?;
+        }
+        tx.commit()?;
+        Ok(created)
     }
 
     /// Atomically creates a [`Modification`] and optionally an associated [`MaintenanceRule`]
@@ -1123,6 +1188,9 @@ impl Database {
             };
             let rule = Self::insert_maintenance_rule_on(&tx, &rule_input)?;
             let modification = Self::insert_modification_on(&tx, &new_mod, Some(rule.id))?;
+            if new_mod.install_odometer.is_some() {
+                Self::anchor_uninitialized_mileage_rules_on(&tx, new_mod.vehicle_id)?;
+            }
             (modification, Some(rule))
         } else {
             if let Some(rule_id) = new_mod.maintenance_rule_id {
@@ -1130,6 +1198,9 @@ impl Database {
             }
             let modification =
                 Self::insert_modification_on(&tx, &new_mod, new_mod.maintenance_rule_id)?;
+            if new_mod.install_odometer.is_some() {
+                Self::anchor_uninitialized_mileage_rules_on(&tx, new_mod.vehicle_id)?;
+            }
             (modification, None)
         };
         tx.commit()?;
@@ -1182,11 +1253,12 @@ impl Database {
 
     pub fn update_modification(&self, id: i64, input: &UpdateModification) -> Result<Modification> {
         input.validate()?;
-        let existing = self.get_modification(id)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let existing = Self::get_modification_on(&tx, id)?;
         if let Some(rule_id) = input.maintenance_rule_id {
-            Self::ensure_maintenance_rule_for_vehicle(&self.conn, existing.vehicle_id, rule_id)?;
+            Self::ensure_maintenance_rule_for_vehicle(&tx, existing.vehicle_id, rule_id)?;
         }
-        let affected = self.conn.execute(
+        tx.execute(
             "UPDATE modifications
              SET part_name = ?1, brand = ?2, category = ?3, install_date = ?4,
                  install_odometer = ?5, cost_cents = ?6, notes = ?7, maintenance_rule_id = ?8,
@@ -1204,13 +1276,12 @@ impl Database {
                 id,
             ],
         )?;
-        if affected == 0 {
-            return Err(OpenDiffError::NotFound {
-                entity: "Modification",
-                id,
-            });
+        if input.install_odometer.is_some() {
+            Self::anchor_uninitialized_mileage_rules_on(&tx, existing.vehicle_id)?;
         }
-        self.get_modification(id)
+        let updated = Self::get_modification_on(&tx, id)?;
+        tx.commit()?;
+        Ok(updated)
     }
 
     pub fn delete_modification(&self, id: i64) -> Result<()> {
@@ -3121,5 +3192,148 @@ mod tests {
                 .map(|s| &s.vehicle),
             Some(&v1)
         );
+    }
+
+    #[test]
+    fn mileage_rules_auto_anchor_on_existing_or_subsequent_odometer() {
+        let db = Database::open_in_memory().expect("open db");
+
+        // (a) Vehicle already has an odometer before rules are created/updated:
+        // rules created with last_completed_odometer = None auto-anchor to current_odometer.
+        let v_anchored = sample_vehicle(&db);
+        db.create_odometer_entry(&NewOdometerEntry {
+            vehicle_id: v_anchored.id,
+            date: "2026-01-10".to_owned(),
+            odometer: 42_000,
+            notes: Some("Initial odometer".to_owned()),
+        })
+        .expect("initial odometer");
+
+        let created_with_odom = db
+            .create_maintenance_rule(&NewMaintenanceRule {
+                vehicle_id: v_anchored.id,
+                name: "Engine Oil & Filter".to_owned(),
+                interval_odometer: Some(5_000),
+                interval_days: Some(180),
+                last_completed_date: Some("2026-01-10".to_owned()),
+                last_completed_odometer: None,
+                notes: None,
+                notifications_enabled: true,
+                countdown_display: CountdownDisplay::Both,
+            })
+            .expect("rule with existing odom");
+        assert_eq!(created_with_odom.last_completed_odometer, Some(42_000));
+
+        let eval_initial = db
+            .evaluate_maintenance(v_anchored.id, "2026-01-10", None)
+            .expect("evaluate anchored");
+        assert_eq!(eval_initial[0].odometer_remaining, Some(5_000));
+        assert_eq!(eval_initial[0].due_odometer, Some(47_000));
+
+        // Explicit update clearing last_completed_odometer also re-anchors to current_odometer.
+        let updated_rule = db
+            .update_maintenance_rule(
+                created_with_odom.id,
+                &UpdateMaintenanceRule {
+                    name: created_with_odom.name.clone(),
+                    interval_odometer: Some(7_500),
+                    interval_days: Some(180),
+                    last_completed_date: Some("2026-01-10".to_owned()),
+                    last_completed_odometer: None,
+                    notes: None,
+                    notifications_enabled: true,
+                    countdown_display: CountdownDisplay::Both,
+                },
+            )
+            .expect("update rule");
+        assert_eq!(updated_rule.last_completed_odometer, Some(42_000));
+
+        // (b) Rule created BEFORE any odometer reading stays NULL until the first odometer reading,
+        // anchors once to that first reading, and counts down accurately on subsequent readings.
+        let v_deferred = sample_vehicle(&db);
+        let unanchored_rule = db
+            .create_maintenance_rule(&NewMaintenanceRule {
+                vehicle_id: v_deferred.id,
+                name: "Tire Rotation".to_owned(),
+                interval_odometer: Some(6_000),
+                interval_days: None,
+                last_completed_date: None,
+                last_completed_odometer: None,
+                notes: None,
+                notifications_enabled: true,
+                countdown_display: CountdownDisplay::Miles,
+            })
+            .expect("rule before odometer");
+        assert_eq!(unanchored_rule.last_completed_odometer, None);
+        let eval_before = db
+            .evaluate_maintenance(v_deferred.id, "2026-01-10", None)
+            .expect("eval before odom");
+        assert_eq!(eval_before[0].odometer_remaining, None);
+        assert_eq!(eval_before[0].status, DueStatus::Unknown);
+
+        // First odometer reading anchors last_completed_odometer = 10_000.
+        db.create_odometer_entry(&NewOdometerEntry {
+            vehicle_id: v_deferred.id,
+            date: "2026-02-01".to_owned(),
+            odometer: 10_000,
+            notes: None,
+        })
+        .expect("first odometer");
+        let eval_first = db
+            .evaluate_maintenance(v_deferred.id, "2026-02-01", None)
+            .expect("eval first odom");
+        assert_eq!(eval_first[0].rule.last_completed_odometer, Some(10_000));
+        assert_eq!(eval_first[0].due_odometer, Some(16_000));
+        assert_eq!(eval_first[0].odometer_remaining, Some(6_000));
+        assert_eq!(eval_first[0].status, DueStatus::Ok);
+
+        // Second odometer reading leaves anchor at 10_000 and counts down remaining miles to 4_250.
+        db.create_odometer_entry(&NewOdometerEntry {
+            vehicle_id: v_deferred.id,
+            date: "2026-03-01".to_owned(),
+            odometer: 11_750,
+            notes: None,
+        })
+        .expect("second odometer");
+        let eval_second = db
+            .evaluate_maintenance(v_deferred.id, "2026-03-01", None)
+            .expect("eval second odom");
+        assert_eq!(eval_second[0].rule.last_completed_odometer, Some(10_000));
+        assert_eq!(eval_second[0].odometer_remaining, Some(4_250));
+        assert_eq!(eval_second[0].status, DueStatus::Ok);
+
+        // Also verify fuel entry with Some(odometer) anchors uninitialized mileage rules.
+        let v_fuel = sample_vehicle(&db);
+        let fuel_rule = db
+            .create_maintenance_rule(&NewMaintenanceRule {
+                vehicle_id: v_fuel.id,
+                name: "Air Filter".to_owned(),
+                interval_odometer: Some(15_000),
+                interval_days: None,
+                last_completed_date: None,
+                last_completed_odometer: None,
+                notes: None,
+                notifications_enabled: true,
+                countdown_display: CountdownDisplay::Miles,
+            })
+            .expect("fuel rule before odometer");
+        assert_eq!(fuel_rule.last_completed_odometer, None);
+
+        db.create_fuel_entry(&NewFuelEntry {
+            vehicle_id: v_fuel.id,
+            date: "2026-02-10".to_owned(),
+            odometer: Some(30_000),
+            fuel_milliunits: 12_000,
+            cost_cents: 4_200,
+            is_full_tank: true,
+            missed_fill_up: false,
+            notes: None,
+        })
+        .expect("odometer-bearing fuel entry");
+        let eval_fuel = db
+            .evaluate_maintenance(v_fuel.id, "2026-02-10", None)
+            .expect("eval fuel rule");
+        assert_eq!(eval_fuel[0].rule.last_completed_odometer, Some(30_000));
+        assert_eq!(eval_fuel[0].odometer_remaining, Some(15_000));
     }
 }

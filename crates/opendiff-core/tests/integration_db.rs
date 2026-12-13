@@ -968,7 +968,72 @@ fn file_backed_maintenance_evaluation_and_fuel_economy_pipeline() {
     assert_eq!(evals[0].odometer_remaining, Some(300));
     assert_eq!(evals[1].status, DueStatus::Overdue);
     assert!(evals[1].days_remaining.expect("days") < 0);
-    assert_eq!(evals[2].status, DueStatus::Unknown);
+    // Rule 3 was created with last_completed_odometer = None on a vehicle with current_odometer 24_700,
+    // so it auto-anchored to 24_700 and starts counting down from 60_000 mi.
+    assert_eq!(evals[2].status, DueStatus::Ok);
+    assert_eq!(evals[2].rule.last_completed_odometer, Some(24_700));
+    assert_eq!(evals[2].odometer_remaining, Some(60_000));
+
+    // Verify a mileage rule on a vehicle with no odometer remains Unknown until an odometer is logged.
+    let no_odom_vehicle = db
+        .create_vehicle(&NewVehicle {
+            year: Some(2025),
+            make: "Honda".to_owned(),
+            model: "Civic".to_owned(),
+            license_plate: None,
+            vin: None,
+            notes: None,
+            icon: DEFAULT_VEHICLE_ICON.to_owned(),
+            color_hex: DEFAULT_VEHICLE_COLOR_HEX.to_owned(),
+        })
+        .expect("create no-odom vehicle");
+    db.create_maintenance_rule(&NewMaintenanceRule {
+        vehicle_id: no_odom_vehicle.id,
+        name: "Spark Plugs".to_owned(),
+        interval_odometer: Some(60_000),
+        interval_days: None,
+        last_completed_date: None,
+        last_completed_odometer: None,
+        notes: None,
+        notifications_enabled: true,
+        countdown_display: CountdownDisplay::Miles,
+    })
+    .expect("create unanchored rule");
+    let unanchored_evals = db
+        .evaluate_maintenance(no_odom_vehicle.id, "2026-05-01", None)
+        .expect("eval unanchored");
+    assert_eq!(unanchored_evals[0].status, DueStatus::Unknown);
+    assert_eq!(unanchored_evals[0].odometer_remaining, None);
+
+    // Logging first odometer anchors the rule to 10_000; logging a second counts down to 57_750.
+    db.create_odometer_entry(&NewOdometerEntry {
+        vehicle_id: no_odom_vehicle.id,
+        date: "2026-05-02".to_owned(),
+        odometer: 10_000,
+        notes: None,
+    })
+    .expect("first no-odom odometer");
+    let after_first = db
+        .evaluate_maintenance(no_odom_vehicle.id, "2026-05-02", None)
+        .expect("eval first");
+    assert_eq!(after_first[0].rule.last_completed_odometer, Some(10_000));
+    assert_eq!(after_first[0].odometer_remaining, Some(60_000));
+
+    db.create_odometer_entry(&NewOdometerEntry {
+        vehicle_id: no_odom_vehicle.id,
+        date: "2026-05-10".to_owned(),
+        odometer: 12_250,
+        notes: None,
+    })
+    .expect("second no-odom odometer");
+    let after_second = db
+        .evaluate_maintenance(no_odom_vehicle.id, "2026-05-10", None)
+        .expect("eval second");
+    assert_eq!(after_second[0].rule.last_completed_odometer, Some(10_000));
+    assert_eq!(after_second[0].odometer_remaining, Some(57_750));
+
+    db.delete_vehicle(no_odom_vehicle.id)
+        .expect("cleanup no-odom vehicle");
 
     let stats = db.fuel_economy_stats(vehicle_id).expect("fuel stats");
     assert_eq!(stats.entry_count, 5);
