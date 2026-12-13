@@ -107,17 +107,54 @@ public actor OpenDiffBackgroundWorker {
 
     public static func open(
         path: String,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) async throws -> OpenDiffBackgroundWorker {
         let client = try OpenDiffClient(path: path, referenceDate: referenceDate)
         return OpenDiffBackgroundWorker(client: client)
     }
 
+    public static func openBootstrap(
+        path: String,
+        includeEvaluations: Bool = true,
+        referenceDate: String = Formatting.todayIsoDateString()
+    ) async throws -> (worker: OpenDiffBackgroundWorker, payload: OpenDiffBootstrapPayload) {
+        let client = try OpenDiffClient(path: path, referenceDate: referenceDate)
+        let evaluations = includeEvaluations
+            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
+            : [:]
+        let payload = OpenDiffBootstrapPayload(
+            snapshot: client.bootstrapSnapshot,
+            pragmaStatus: client.pragmaStatus,
+            evaluationsByVehicle: evaluations,
+            lastImportSummary: client.lastImportSummary
+        )
+        return (OpenDiffBackgroundWorker(client: client), payload)
+    }
+
     public static func openInMemory(
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) async throws -> OpenDiffBackgroundWorker {
         let client = try OpenDiffClient.openInMemory(referenceDate: referenceDate)
         return OpenDiffBackgroundWorker(client: client)
+    }
+
+    private func cachedOrQueriedEvaluations(
+        forVehicleId vehicleId: Int64,
+        includeEvaluations: Bool,
+        referenceDate: String
+    ) -> [Int64: [MaintenanceEvaluation]] {
+        guard includeEvaluations else { return [:] }
+        if vehicleId == client.selectedVehicleId {
+            return [vehicleId: client.maintenanceEvaluations]
+        }
+        if let evaluations = try? client.database.evaluateMaintenance(
+            vehicleId: vehicleId,
+            referenceDate: referenceDate,
+            odometerOverride: nil
+        ) {
+            return [vehicleId: evaluations]
+        }
+        return [:]
     }
 
     // MARK: - Snapshot & Selection
@@ -210,7 +247,7 @@ public actor OpenDiffBackgroundWorker {
     public func createVehicleWithOnboardingSetup(
         _ input: NewVehicle,
         initialOdometer: Int64?,
-        anchorDate: String = todayIsoDate(),
+        anchorDate: String = Formatting.todayIsoDateString(),
         baselineRules: [OnboardingBaselineRuleSeed],
         includeEvaluations: Bool = true
     ) throws -> WorkerMutationResult<Vehicle> {
@@ -221,14 +258,13 @@ public actor OpenDiffBackgroundWorker {
         let created = try client.createVehicle(input, referenceDate: anchorDate)
 
         if let initialOdometer, initialOdometer > 0 {
-            _ = try client.createOdometerEntry(
-                NewOdometerEntry(
+            _ = try client.database.createOdometerEntry(
+                input: NewOdometerEntry(
                     vehicleId: created.id,
                     date: anchorDate,
                     odometer: initialOdometer,
                     notes: "Initial odometer"
-                ),
-                referenceDate: anchorDate
+                )
             )
         }
 
@@ -238,8 +274,8 @@ public actor OpenDiffBackgroundWorker {
             let trimmedLastDate = seed.lastCompletedDate.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedLastOdometer = seed.lastCompletedOdometer ?? initialOdometer
 
-            _ = try client.createMaintenanceRule(
-                NewMaintenanceRule(
+            _ = try client.database.createMaintenanceRule(
+                input: NewMaintenanceRule(
                     vehicleId: created.id,
                     name: trimmedTitle,
                     intervalOdometer: seed.intervalMiles,
@@ -249,10 +285,11 @@ public actor OpenDiffBackgroundWorker {
                     notes: trimmedDescription.isEmpty ? nil : trimmedDescription,
                     notificationsEnabled: seed.notificationsEnabled,
                     countdownDisplay: seed.countdownDisplay
-                ),
-                referenceDate: anchorDate
+                )
             )
         }
+
+        try client.refreshAll(referenceDate: anchorDate)
 
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: anchorDate)
@@ -353,14 +390,16 @@ public actor OpenDiffBackgroundWorker {
         costCents: Int64,
         notes: String?,
         includeEvaluations: Bool = true,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerMutationResult<ServiceRecord> {
-        let previousEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let previousEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: rule.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
 
-        let created = try client.createServiceRecord(
-            NewServiceRecord(
+        let created = try client.database.createServiceRecord(
+            input: NewServiceRecord(
                 vehicleId: rule.vehicleId,
                 date: date,
                 odometer: odometer,
@@ -369,11 +408,10 @@ public actor OpenDiffBackgroundWorker {
                 category: "Maintenance",
                 notes: notes,
                 kind: .service
-            ),
-            referenceDate: referenceDate
+            )
         )
 
-        _ = try client.updateMaintenanceRule(
+        _ = try client.database.updateMaintenanceRule(
             id: rule.id,
             input: UpdateMaintenanceRule(
                 name: rule.name,
@@ -384,13 +422,16 @@ public actor OpenDiffBackgroundWorker {
                 notes: rule.notes,
                 notificationsEnabled: rule.notificationsEnabled,
                 countdownDisplay: rule.countdownDisplay
-            ),
-            referenceDate: referenceDate
+            )
         )
 
-        let currentEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        try client.refreshSelectedVehicleData(referenceDate: referenceDate)
+
+        let currentEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: rule.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         return WorkerMutationResult(
             value: created,
             snapshot: client.bootstrapSnapshot,
@@ -424,15 +465,19 @@ public actor OpenDiffBackgroundWorker {
     public func createFuelEntry(
         _ input: NewFuelEntry,
         includeEvaluations: Bool = true,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerMutationResult<FuelEntry> {
-        let previousEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let previousEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: input.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         let created = try client.createFuelEntry(input, referenceDate: referenceDate)
-        let currentEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let currentEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: input.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         return WorkerMutationResult(
             value: created,
             snapshot: client.bootstrapSnapshot,
@@ -447,15 +492,17 @@ public actor OpenDiffBackgroundWorker {
         id: Int64,
         input: UpdateFuelEntry,
         includeEvaluations: Bool = true,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerMutationResult<FuelEntry> {
         let previousEvaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
         let updated = try client.updateFuelEntry(id: id, input: input, referenceDate: referenceDate)
-        let currentEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let currentEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: updated.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         return WorkerMutationResult(
             value: updated,
             snapshot: client.bootstrapSnapshot,
@@ -489,15 +536,19 @@ public actor OpenDiffBackgroundWorker {
     public func createServiceRecord(
         _ input: NewServiceRecord,
         includeEvaluations: Bool = true,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerMutationResult<ServiceRecord> {
-        let previousEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let previousEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: input.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         let created = try client.createServiceRecord(input, referenceDate: referenceDate)
-        let currentEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let currentEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: input.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         return WorkerMutationResult(
             value: created,
             snapshot: client.bootstrapSnapshot,
@@ -512,15 +563,17 @@ public actor OpenDiffBackgroundWorker {
         id: Int64,
         input: UpdateServiceRecord,
         includeEvaluations: Bool = true,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerMutationResult<ServiceRecord> {
         let previousEvaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
         let updated = try client.updateServiceRecord(id: id, input: input, referenceDate: referenceDate)
-        let currentEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let currentEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: updated.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         return WorkerMutationResult(
             value: updated,
             snapshot: client.bootstrapSnapshot,
@@ -554,15 +607,19 @@ public actor OpenDiffBackgroundWorker {
     public func createOdometerEntry(
         _ input: NewOdometerEntry,
         includeEvaluations: Bool = true,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerMutationResult<OdometerEntry> {
-        let previousEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let previousEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: input.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         let created = try client.createOdometerEntry(input, referenceDate: referenceDate)
-        let currentEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let currentEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: input.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         return WorkerMutationResult(
             value: created,
             snapshot: client.bootstrapSnapshot,
@@ -577,15 +634,17 @@ public actor OpenDiffBackgroundWorker {
         id: Int64,
         input: UpdateOdometerEntry,
         includeEvaluations: Bool = true,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerMutationResult<OdometerEntry> {
         let previousEvaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
         let updated = try client.updateOdometerEntry(id: id, input: input, referenceDate: referenceDate)
-        let currentEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let currentEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: updated.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         return WorkerMutationResult(
             value: updated,
             snapshot: client.bootstrapSnapshot,
@@ -619,15 +678,19 @@ public actor OpenDiffBackgroundWorker {
     public func createModification(
         _ input: NewModification,
         includeEvaluations: Bool = true,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerMutationResult<Modification> {
-        let previousEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let previousEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: input.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         let created = try client.createModification(input, referenceDate: referenceDate)
-        let currentEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let currentEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: input.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         return WorkerMutationResult(
             value: created,
             snapshot: client.bootstrapSnapshot,
@@ -642,19 +705,23 @@ public actor OpenDiffBackgroundWorker {
         _ input: NewModification,
         linkedRule: NewLinkedMaintenanceRule? = nil,
         includeEvaluations: Bool = true,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerMutationResult<LinkedModificationResult> {
-        let previousEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let previousEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: input.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         let result = try client.createModificationWithRule(
             input,
             linkedRule: linkedRule,
             referenceDate: referenceDate
         )
-        let currentEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let currentEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: input.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         return WorkerMutationResult(
             value: result,
             snapshot: client.bootstrapSnapshot,
@@ -669,15 +736,17 @@ public actor OpenDiffBackgroundWorker {
         id: Int64,
         input: UpdateModification,
         includeEvaluations: Bool = true,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerMutationResult<Modification> {
         let previousEvaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
         let updated = try client.updateModification(id: id, input: input, referenceDate: referenceDate)
-        let currentEvaluations = includeEvaluations
-            ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
-            : [:]
+        let currentEvaluations = cachedOrQueriedEvaluations(
+            forVehicleId: updated.vehicleId,
+            includeEvaluations: includeEvaluations,
+            referenceDate: referenceDate
+        )
         return WorkerMutationResult(
             value: updated,
             snapshot: client.bootstrapSnapshot,

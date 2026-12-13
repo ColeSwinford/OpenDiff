@@ -124,6 +124,8 @@ final class OpenDiffStore: ObservableObject {
 
     private var worker: OpenDiffBackgroundWorker?
     private let isHeadless: Bool
+    private var isReloadingExternalChange = false
+    private var pendingExternalReload = false
 
     var selectedVehicle: Vehicle? {
         vehicles.first { $0.id == selectedVehicleId }
@@ -160,16 +162,27 @@ final class OpenDiffStore: ObservableObject {
 
     func reloadFromExternalChange() async {
         guard hasCompletedBootstrap, let worker else { return }
-        do {
-            let result = try await worker.refreshAll(includeEvaluations: !isHeadless)
-            apply(result)
-            scheduleNotificationSync(
-                previousEvaluations: result.previousEvaluations,
-                currentEvaluations: result.currentEvaluations
-            )
-        } catch {
-            presentError(error)
+        if isReloadingExternalChange {
+            pendingExternalReload = true
+            return
         }
+        isReloadingExternalChange = true
+        defer { isReloadingExternalChange = false }
+
+        repeat {
+            pendingExternalReload = false
+            do {
+                let result = try await worker.refreshAll(includeEvaluations: !isHeadless)
+                apply(result)
+                scheduleNotificationSync(
+                    previousEvaluations: result.previousEvaluations,
+                    currentEvaluations: result.currentEvaluations,
+                    lowPriority: true
+                )
+            } catch {
+                presentError(error)
+            }
+        } while pendingExternalReload
     }
 
     func syncNotificationsAfterPermissionChange() async {
@@ -190,8 +203,10 @@ final class OpenDiffStore: ObservableObject {
             cString.map { String(cString: $0) }
         } ?? location.url.path
 
-        let openedWorker = try await OpenDiffBackgroundWorker.open(path: dbPath)
-        let payload = try await openedWorker.loadBootstrapPayload(includeEvaluations: !isHeadless)
+        let (openedWorker, payload) = try await OpenDiffBackgroundWorker.openBootstrap(
+            path: dbPath,
+            includeEvaluations: !isHeadless
+        )
 
         self.worker = openedWorker
         self.databaseURL = location.url
@@ -199,7 +214,10 @@ final class OpenDiffStore: ObservableObject {
         self.pragmaStatus = payload.pragmaStatus
         self.lastImportSummary = payload.lastImportSummary
         apply(payload.snapshot)
-        scheduleNotificationSync(currentEvaluations: payload.evaluationsByVehicle)
+        scheduleNotificationSync(
+            currentEvaluations: payload.evaluationsByVehicle,
+            lowPriority: true
+        )
     }
 
     func selectVehicle(_ vehicleId: Int64?) async {
@@ -689,12 +707,16 @@ final class OpenDiffStore: ObservableObject {
 
     private func scheduleNotificationSync(
         previousEvaluations: [Int64: [MaintenanceEvaluation]]? = nil,
-        currentEvaluations: [Int64: [MaintenanceEvaluation]]
+        currentEvaluations: [Int64: [MaintenanceEvaluation]],
+        lowPriority: Bool = false
     ) {
         guard !isHeadless else { return }
         let vehiclesSnapshot = vehicles
 
-        Task { @MainActor in
+        Task(priority: lowPriority ? .utility : nil) { @MainActor in
+            if lowPriority {
+                await Task.yield()
+            }
             if let previousEvaluations {
                 await MaintenanceNotificationScheduler.shared.evaluateAndNotifyOdometerTransitions(
                     before: previousEvaluations,

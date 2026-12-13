@@ -262,6 +262,27 @@ public enum Formatting {
         return trimmed
     }
 
+    /// Cached Gregorian calendar using the current time zone for zero-allocation date conversions.
+    private static let cachedCurrentGregorianCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = Calendar.current.timeZone
+        return calendar
+    }()
+
+    private static func gregorianCalendar(for calendar: Calendar) -> Calendar {
+        if calendar == .current, calendar.timeZone == cachedCurrentGregorianCalendar.timeZone {
+            return cachedCurrentGregorianCalendar
+        }
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        return gregorian
+    }
+
+    /// Returns today's local date formatted as an ASCII ISO-8601 `YYYY-MM-DD` string in pure Swift.
+    public static func todayIsoDateString(date: Date = Date(), calendar: Calendar = .current) -> String {
+        isoDate(from: date, calendar: calendar)
+    }
+
     /// Converts a validated ISO-8601 `YYYY-MM-DD` string into a local-noon `Date` in `calendar`
     /// so SwiftUI `DatePicker` controls never exhibit midnight timezone/DST day-shift bugs.
     public static func date(fromIsoDate raw: String, calendar: Calendar = .current) -> Date? {
@@ -278,12 +299,11 @@ public enum Formatting {
             return value
         }
 
-        var gregorian = Calendar(identifier: .gregorian)
-        gregorian.timeZone = calendar.timeZone
+        let gregorian = gregorianCalendar(for: calendar)
 
         var components = DateComponents()
         components.calendar = gregorian
-        components.timeZone = calendar.timeZone
+        components.timeZone = gregorian.timeZone
         components.year = parseAsciiDigits(bytes[0..<4])
         components.month = parseAsciiDigits(bytes[5..<7])
         components.day = parseAsciiDigits(bytes[8..<10])
@@ -295,8 +315,7 @@ public enum Formatting {
 
     /// Formats a `Date` strictly as an ASCII ISO-8601 `YYYY-MM-DD` string in `calendar`.
     public static func isoDate(from date: Date, calendar: Calendar = .current) -> String {
-        var gregorian = Calendar(identifier: .gregorian)
-        gregorian.timeZone = calendar.timeZone
+        let gregorian = gregorianCalendar(for: calendar)
 
         let components = gregorian.dateComponents([.year, .month, .day], from: date)
         let year = max(0, min(9999, components.year ?? 1970))

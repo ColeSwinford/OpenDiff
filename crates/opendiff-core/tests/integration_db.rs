@@ -36,6 +36,7 @@ fn file_backed_enforces_icloud_safe_pragmas_and_zero_sidecars() {
     assert_eq!(status.user_version, CURRENT_SCHEMA_VERSION);
     assert_eq!(db.mmap_size().expect("mmap size"), Some(33_554_432));
     assert_eq!(db.temp_store().expect("temp store"), 2);
+    assert_eq!(db.cache_size().expect("cache size"), -8000);
 
     let vehicle = db
         .create_vehicle(&NewVehicle {

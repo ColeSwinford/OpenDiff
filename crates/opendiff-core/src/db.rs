@@ -64,7 +64,8 @@ impl Database {
              PRAGMA synchronous = FULL;
              PRAGMA foreign_keys = ON;
              PRAGMA mmap_size = 33554432;
-             PRAGMA temp_store = MEMORY;",
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -8000;",
         )?;
         Ok(())
     }
@@ -356,6 +357,32 @@ impl Database {
             tx.commit()?;
         }
 
+        Self::ensure_composite_indexes(conn)?;
+
+        Ok(())
+    }
+
+    fn ensure_composite_indexes(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_service_records_vehicle_date
+                ON service_records(vehicle_id, date DESC, id DESC);
+             CREATE INDEX IF NOT EXISTS idx_service_records_vehicle_odometer
+                ON service_records(vehicle_id, odometer DESC);
+             CREATE INDEX IF NOT EXISTS idx_odometer_entries_vehicle_date
+                ON odometer_entries(vehicle_id, date DESC, id DESC);
+             CREATE INDEX IF NOT EXISTS idx_odometer_entries_vehicle_odometer
+                ON odometer_entries(vehicle_id, odometer DESC);
+             CREATE INDEX IF NOT EXISTS idx_fuel_entries_vehicle_date
+                ON fuel_entries(vehicle_id, date DESC, id DESC);
+             CREATE INDEX IF NOT EXISTS idx_fuel_entries_vehicle_odometer
+                ON fuel_entries(vehicle_id, odometer DESC);
+             CREATE INDEX IF NOT EXISTS idx_modifications_vehicle_install_date_id
+                ON modifications(vehicle_id, install_date DESC, id DESC);
+             CREATE INDEX IF NOT EXISTS idx_modifications_vehicle_odometer
+                ON modifications(vehicle_id, install_odometer DESC);
+             CREATE INDEX IF NOT EXISTS idx_maintenance_rules_vehicle_last_completed
+                ON maintenance_rules(vehicle_id, last_completed_date DESC, last_completed_odometer DESC);",
+        )?;
         Ok(())
     }
 
@@ -403,6 +430,14 @@ impl Database {
             .conn
             .query_row("PRAGMA temp_store;", [], |row| row.get(0))?;
         Ok(mode)
+    }
+
+    /// Queries the active `PRAGMA cache_size` setting (e.g. `-8000` KiB).
+    pub fn cache_size(&self) -> Result<i64> {
+        let size: i64 = self
+            .conn
+            .query_row("PRAGMA cache_size;", [], |row| row.get(0))?;
+        Ok(size)
     }
 
     fn ensure_vehicle_exists(&self, vehicle_id: i64) -> Result<()> {
@@ -840,8 +875,8 @@ impl Database {
         self.get_maintenance_rule(id)
     }
 
-    pub fn get_maintenance_rule(&self, id: i64) -> Result<MaintenanceRule> {
-        let mut stmt = self.conn.prepare_cached(
+    fn get_maintenance_rule_on(conn: &Connection, id: i64) -> Result<MaintenanceRule> {
+        let mut stmt = conn.prepare_cached(
             "SELECT id, vehicle_id, name, interval_odometer, interval_days,
                     last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display
              FROM maintenance_rules
@@ -853,6 +888,10 @@ impl Database {
                 entity: "MaintenanceRule",
                 id,
             })
+    }
+
+    pub fn get_maintenance_rule(&self, id: i64) -> Result<MaintenanceRule> {
+        Self::get_maintenance_rule_on(&self.conn, id)
     }
 
     pub fn list_maintenance_rules(&self, vehicle_id: i64) -> Result<Vec<MaintenanceRule>> {
@@ -933,12 +972,10 @@ impl Database {
         vehicle_id: i64,
         rule_id: i64,
     ) -> Result<()> {
-        let owner: Option<i64> = conn
-            .query_row(
-                "SELECT vehicle_id FROM maintenance_rules WHERE id = ?1",
-                params![rule_id],
-                |row| row.get(0),
-            )
+        let mut stmt =
+            conn.prepare_cached("SELECT vehicle_id FROM maintenance_rules WHERE id = ?1")?;
+        let owner: Option<i64> = stmt
+            .query_row(params![rule_id], |row| row.get(0))
             .optional()?;
         match owner {
             None => Err(OpenDiffError::NotFound {
@@ -960,11 +997,13 @@ impl Database {
         input: &NewMaintenanceRule,
     ) -> Result<MaintenanceRule> {
         input.validate()?;
-        conn.execute(
-            "INSERT INTO maintenance_rules
-             (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
+        {
+            let mut stmt = conn.prepare_cached(
+                "INSERT INTO maintenance_rules
+                 (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            )?;
+            stmt.execute(params![
                 input.vehicle_id,
                 input.name,
                 input.interval_odometer,
@@ -974,22 +1013,10 @@ impl Database {
                 input.notes,
                 input.notifications_enabled,
                 input.countdown_display.as_str(),
-            ],
-        )?;
+            ])?;
+        }
         let id = conn.last_insert_rowid();
-        conn.query_row(
-            "SELECT id, vehicle_id, name, interval_odometer, interval_days,
-                    last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display
-             FROM maintenance_rules
-             WHERE id = ?1",
-            params![id],
-            row_to_maintenance_rule,
-        )
-        .optional()?
-        .ok_or(OpenDiffError::NotFound {
-            entity: "MaintenanceRule",
-            id,
-        })
+        Self::get_maintenance_rule_on(conn, id)
     }
 
     fn insert_modification_on(
@@ -997,11 +1024,13 @@ impl Database {
         input: &NewModification,
         rule_id: Option<i64>,
     ) -> Result<Modification> {
-        conn.execute(
-            "INSERT INTO modifications
-             (vehicle_id, part_name, brand, category, install_date, install_odometer, cost_cents, notes, maintenance_rule_id, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
-            params![
+        {
+            let mut stmt = conn.prepare_cached(
+                "INSERT INTO modifications
+                 (vehicle_id, part_name, brand, category, install_date, install_odometer, cost_cents, notes, maintenance_rule_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            )?;
+            stmt.execute(params![
                 input.vehicle_id,
                 input.part_name,
                 input.brand,
@@ -1011,8 +1040,8 @@ impl Database {
                 input.cost_cents,
                 input.notes,
                 rule_id,
-            ],
-        )?;
+            ])?;
+        }
         let id = conn.last_insert_rowid();
         Self::get_modification_on(conn, id)
     }
@@ -1662,7 +1691,111 @@ mod tests {
         assert_eq!(status.user_version, CURRENT_SCHEMA_VERSION);
         assert_eq!(status.user_version, 8);
         assert_eq!(db.temp_store().expect("temp store"), 2);
+        assert_eq!(db.cache_size().expect("cache size"), -8000);
         assert_eq!(db.mmap_size().expect("mmap size"), None);
+    }
+
+    #[test]
+    fn hot_queries_use_composite_indexes_in_explain_query_plan() {
+        let db = Database::open_in_memory().expect("open db");
+        let v = sample_vehicle(&db);
+
+        let explain = |sql: &str| -> String {
+            let mut stmt = db
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .expect("prepare explain");
+            let details: Vec<String> = stmt
+                .query_map(params![v.id], |row| row.get::<_, String>(3))
+                .expect("query explain")
+                .map(|r| r.expect("explain detail"))
+                .collect();
+            details.join(" | ")
+        };
+
+        let service_plan = explain(
+            "SELECT id, vehicle_id, date, odometer, description, cost_cents, category, notes, kind
+             FROM service_records
+             WHERE vehicle_id = ?1
+             ORDER BY date DESC, id DESC",
+        );
+        assert!(
+            service_plan.contains("USING INDEX idx_service_records_vehicle_date"),
+            "unexpected service plan: {service_plan}"
+        );
+        assert!(
+            !service_plan.contains("USE TEMP B-TREE"),
+            "service plan required temp b-tree sort: {service_plan}"
+        );
+
+        let fuel_plan = explain(
+            "SELECT id, vehicle_id, date, odometer, fuel_milliunits, cost_cents, is_full_tank, missed_fill_up, notes
+             FROM fuel_entries
+             WHERE vehicle_id = ?1
+             ORDER BY date DESC, id DESC",
+        );
+        assert!(
+            fuel_plan.contains("USING INDEX idx_fuel_entries_vehicle_date"),
+            "unexpected fuel plan: {fuel_plan}"
+        );
+        assert!(
+            !fuel_plan.contains("USE TEMP B-TREE"),
+            "fuel plan required temp b-tree sort: {fuel_plan}"
+        );
+
+        let odometer_plan = explain(
+            "SELECT id, vehicle_id, date, odometer, notes
+             FROM odometer_entries
+             WHERE vehicle_id = ?1
+             ORDER BY date DESC, id DESC",
+        );
+        assert!(
+            odometer_plan.contains("USING INDEX idx_odometer_entries_vehicle_date"),
+            "unexpected odometer plan: {odometer_plan}"
+        );
+
+        let mod_plan = explain(
+            "SELECT id, vehicle_id, part_name, brand, category, install_date,
+                    install_odometer, cost_cents, notes, maintenance_rule_id, created_at, updated_at
+             FROM modifications
+             WHERE vehicle_id = ?1
+             ORDER BY install_date DESC, id DESC",
+        );
+        assert!(
+            mod_plan.contains("USING INDEX idx_modifications_vehicle_install_date_id"),
+            "unexpected mod plan: {mod_plan}"
+        );
+        assert!(
+            !mod_plan.contains("USE TEMP B-TREE"),
+            "mod plan required temp b-tree sort: {mod_plan}"
+        );
+
+        let rules_plan = explain(
+            "SELECT id, vehicle_id, name, interval_odometer, interval_days,
+                    last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display
+             FROM maintenance_rules
+             WHERE vehicle_id = ?1
+             ORDER BY id ASC",
+        );
+        assert!(
+            rules_plan.contains("USING INDEX idx_maintenance_rules_vehicle"),
+            "unexpected rules plan: {rules_plan}"
+        );
+
+        let service_odom_plan =
+            explain("SELECT MAX(odometer) FROM service_records WHERE vehicle_id = ?1");
+        assert!(
+            service_odom_plan.contains("USING COVERING INDEX idx_service_records_vehicle_odometer"),
+            "unexpected service odometer plan: {service_odom_plan}"
+        );
+
+        let fuel_odom_plan = explain(
+            "SELECT MAX(odometer) FROM fuel_entries WHERE vehicle_id = ?1 AND odometer IS NOT NULL",
+        );
+        assert!(
+            fuel_odom_plan.contains("USING COVERING INDEX idx_fuel_entries_vehicle_odometer"),
+            "unexpected fuel odometer plan: {fuel_odom_plan}"
+        );
     }
 
     #[test]

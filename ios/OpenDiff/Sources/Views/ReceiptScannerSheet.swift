@@ -598,7 +598,25 @@ private final class StillCameraController: NSObject, ObservableObject {
         rotationCoordinator = nil
         photoCompletion = nil
         activeCaptureDevice = nil
-        stopRunning()
+        isConfigured = false
+        previewLayer.session = nil
+        let captureSession = session
+        sessionQueue.async { [weak self] in
+            if captureSession.isRunning {
+                captureSession.stopRunning()
+            }
+            captureSession.beginConfiguration()
+            for input in captureSession.inputs {
+                captureSession.removeInput(input)
+            }
+            for output in captureSession.outputs {
+                captureSession.removeOutput(output)
+            }
+            captureSession.commitConfiguration()
+            Task { @MainActor [weak self] in
+                self?.isSessionRunning = false
+            }
+        }
     }
 
     func captureStillPhoto(completion: @escaping @MainActor (Result<UIImage, Error>) -> Void) {
@@ -881,8 +899,17 @@ struct ReceiptScannerSheet: View {
             }
         }
         .onDisappear {
-            cameraController.teardown()
+            releaseCameraAndMediaBuffers()
         }
+    }
+
+    private func releaseCameraAndMediaBuffers() {
+        cameraController.teardown()
+        capturedPreviewImage = nil
+        selectedPhotoItem = nil
+        lastOcrBlocks = []
+        detectedCandidates = []
+        recognizedText = ""
     }
 
     @ViewBuilder

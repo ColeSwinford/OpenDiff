@@ -28,9 +28,8 @@ public final class OpenDiffClient {
         AppBootstrapSnapshot(vehicles: vehicles, activeSnapshot: activeVehicleSnapshot)
     }
 
-    public init(database: OpenDiffDatabase, referenceDate: String = todayIsoDate()) throws {
+    public init(database: OpenDiffDatabase, referenceDate: String = Formatting.todayIsoDateString()) throws {
         self.database = database
-        self.pragmaStatus = try database.pragmaStatus()
         try refreshAll(referenceDate: referenceDate)
     }
 
@@ -113,11 +112,14 @@ public final class OpenDiffClient {
     }
 
     public func allVehicleMaintenanceEvaluations(
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) -> [Int64: [MaintenanceEvaluation]] {
         var result: [Int64: [MaintenanceEvaluation]] = [:]
+        result.reserveCapacity(vehicles.count)
         for vehicle in vehicles {
-            if let evaluations = try? database.evaluateMaintenance(
+            if vehicle.id == selectedVehicleId {
+                result[vehicle.id] = maintenanceEvaluations
+            } else if let evaluations = try? database.evaluateMaintenance(
                 vehicleId: vehicle.id,
                 referenceDate: referenceDate,
                 odometerOverride: nil
@@ -130,7 +132,7 @@ public final class OpenDiffClient {
 
     // MARK: - Selection & Refresh
 
-    public func selectVehicle(_ vehicleId: Int64?, referenceDate: String = todayIsoDate()) throws {
+    public func selectVehicle(_ vehicleId: Int64?, referenceDate: String = Formatting.todayIsoDateString()) throws {
         if let vehicleId {
             guard vehicles.contains(where: { $0.id == vehicleId }) else {
                 throw FfiError.NotFound(entity: "Vehicle", id: vehicleId)
@@ -140,13 +142,15 @@ public final class OpenDiffClient {
         try refreshSelectedVehicleData(referenceDate: referenceDate)
     }
 
-    public func refreshAll(referenceDate: String = todayIsoDate()) throws {
+    public func refreshAll(referenceDate: String = Formatting.todayIsoDateString()) throws {
         let snapshot = try database.getAppSnapshotAsOf(
             activeVehicleId: selectedVehicleId,
             referenceDate: referenceDate
         )
         apply(snapshot)
-        pragmaStatus = try database.pragmaStatus()
+        if pragmaStatus == nil {
+            pragmaStatus = try database.pragmaStatus()
+        }
     }
 
     public func refreshSelectedVehicleData(referenceDate: String = todayIsoDate()) throws {

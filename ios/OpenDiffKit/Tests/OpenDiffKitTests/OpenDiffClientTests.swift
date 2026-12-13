@@ -1621,4 +1621,358 @@ final class OpenDiffClientTests: XCTestCase {
         XCTAssertTrue(afterDeletingAll.snapshot.vehicles.isEmpty)
         XCTAssertNil(afterDeletingAll.snapshot.activeSnapshot)
     }
+
+    func testMeasureFiveHundredEntrySnapshotAcrossUniFfiPerformance() throws {
+        let refDate = "2026-12-15"
+        let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
+
+        var fuelLines = ["Date,Odometer,FuelConsumed,Cost,IsFillToFull,MissedFuelUp,Notes"]
+        fuelLines.reserveCapacity(501)
+        for index in 0..<500 {
+            let month = ((index % 336) / 28) + 1
+            let day = (index % 28) + 1
+            let year = 2022 + (index / 336)
+            let odometer = 10_000 + index * 320
+            let dateStr = String(format: "%04d-%02d-%02d", year, month, day)
+            fuelLines.append("\(dateStr),\(odometer),12.500,43.75,true,false,Fill #\(index)")
+        }
+
+        let car = try client.createVehicle(
+            NewVehicle(
+                year: 2022,
+                make: "Subaru",
+                model: "Outback",
+                licensePlate: "PERF-500",
+                vin: nil,
+                notes: nil,
+                icon: OpenDiffClient.defaultVehicleIcon,
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            referenceDate: refDate
+        )
+        let summary = try client.importLubeLoggerCsv(
+            vehicleId: car.id,
+            csvData: Data(fuelLines.joined(separator: "\n").utf8),
+            kindOverride: .fuel,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(summary.importedCount, 500)
+
+        var lastCount = 0
+        measure {
+            do {
+                let snapshot = try client.database.getVehicleSnapshotAsOf(
+                    vehicleId: car.id,
+                    referenceDate: refDate
+                )
+                lastCount = snapshot.fuelEntries.count
+            } catch {
+                XCTFail("Snapshot load failed during benchmark: \(error)")
+            }
+        }
+        XCTAssertEqual(lastCount, 500)
+    }
+
+    func testMeasureFormattingOneThousandCountdownsAndDisplayStringsPerformance() {
+        let statuses: [MaintenanceStatus] = (0..<1_000).map { index in
+            let display: CountdownDisplay
+            switch index % 3 {
+            case 0:
+                display = .both
+            case 1:
+                display = .miles
+            default:
+                display = .days
+            }
+            let rule = MaintenanceRule(
+                id: Int64(index + 1),
+                vehicleId: 1,
+                name: "Rule #\(index)",
+                intervalOdometer: 5_000,
+                intervalDays: 180,
+                lastCompletedDate: "2026-06-01",
+                lastCompletedOdometer: 40_000,
+                notes: nil,
+                notificationsEnabled: true,
+                countdownDisplay: display
+            )
+            return MaintenanceStatus(
+                rule: rule,
+                status: .ok,
+                dueOdometer: 45_000,
+                odometerRemaining: Int64(3_500 - (index % 4_000)),
+                dueDate: "2026-11-28",
+                daysRemaining: Int64(150 - (index % 200))
+            )
+        }
+
+        var lastCharacterCount = 0
+        measure {
+            var charTotal = 0
+            for index in statuses.indices {
+                if let countdown = Formatting.maintenanceCountdown(statuses[index]) {
+                    charTotal += countdown.count
+                }
+                charTotal += Formatting.cents(Int64((index + 1) * 1_234)).count
+                charTotal += Formatting.odometer(Int64(45_000 + index)).count
+            }
+            lastCharacterCount = charTotal
+        }
+        XCTAssertGreaterThan(lastCharacterCount, 0)
+    }
+
+    func testMeasureBaselineThousandEntryFrameDataPrepPerformance() throws {
+        let refDate = "2026-12-15"
+        let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
+
+        let car = try client.createVehicle(
+            NewVehicle(
+                year: 2022,
+                make: "Subaru",
+                model: "Outback",
+                licensePlate: "BENCH-1K",
+                vin: nil,
+                notes: nil,
+                icon: OpenDiffClient.defaultVehicleIcon,
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            referenceDate: refDate
+        )
+
+        var fuelLines = ["Date,Odometer,FuelConsumed,Cost,IsFillToFull,MissedFuelUp,Notes"]
+        fuelLines.reserveCapacity(501)
+        for index in 0..<500 {
+            let year = 2022 + (index / 336)
+            let month = ((index % 336) / 28) + 1
+            let day = (index % 28) + 1
+            let odometer = 10_000 + index * 320
+            let dateStr = String(format: "%04d-%02d-%02d", year, month, day)
+            fuelLines.append("\(dateStr),\(odometer),12.500,43.75,true,false,Fuel #\(index)")
+        }
+        let fuelSummary = try client.importLubeLoggerCsv(
+            vehicleId: car.id,
+            csvData: Data(fuelLines.joined(separator: "\n").utf8),
+            kindOverride: .fuel,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(fuelSummary.importedCount, 500)
+
+        var serviceLines = ["Date,Odometer,Description,Cost,Category,Notes"]
+        serviceLines.reserveCapacity(251)
+        for index in 0..<250 {
+            let year = 2022 + (index / 336)
+            let month = ((index % 336) / 28) + 1
+            let day = (index % 28) + 1
+            let odometer = 12_000 + index * 500
+            let dateStr = String(format: "%04d-%02d-%02d", year, month, day)
+            serviceLines.append("\(dateStr),\(odometer),Service Item #\(index),89.50,Maintenance,Service Note #\(index)")
+        }
+        let serviceSummary = try client.importLubeLoggerCsv(
+            vehicleId: car.id,
+            csvData: Data(serviceLines.joined(separator: "\n").utf8),
+            kindOverride: .service,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(serviceSummary.importedCount, 250)
+
+        var repairLines = ["Date,Odometer,Description,Cost,Category,Notes"]
+        repairLines.reserveCapacity(101)
+        for index in 0..<100 {
+            let year = 2023 + (index / 336)
+            let month = ((index % 336) / 28) + 1
+            let day = (index % 28) + 1
+            let odometer = 25_000 + index * 900
+            let dateStr = String(format: "%04d-%02d-%02d", year, month, day)
+            repairLines.append("\(dateStr),\(odometer),Repair Item #\(index),245.00,Powertrain,Repair Note #\(index)")
+        }
+        let repairSummary = try client.importLubeLoggerCsv(
+            vehicleId: car.id,
+            csvData: Data(repairLines.joined(separator: "\n").utf8),
+            kindOverride: .repair,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(repairSummary.importedCount, 100)
+
+        var ruleIds: [Int64] = []
+        ruleIds.reserveCapacity(25)
+        for index in 0..<25 {
+            let display: CountdownDisplay
+            switch index % 3 {
+            case 0:
+                display = .both
+            case 1:
+                display = .miles
+            default:
+                display = .days
+            }
+            let baselineOdom = Int64(162_000 + (index * 300))
+            let rule = try client.createMaintenanceRule(
+                NewMaintenanceRule(
+                    vehicleId: car.id,
+                    name: "Baseline Rule #\(index)",
+                    intervalOdometer: Int64(5_000 + (index * 250)),
+                    intervalDays: Int64(180 + (index * 7)),
+                    lastCompletedDate: "2026-06-01",
+                    lastCompletedOdometer: baselineOdom,
+                    notes: "Baseline interval rule #\(index)",
+                    notificationsEnabled: index % 2 == 0,
+                    countdownDisplay: display
+                ),
+                referenceDate: refDate
+            )
+            ruleIds.append(rule.id)
+        }
+        XCTAssertEqual(ruleIds.count, 25)
+
+        let categories = ["Suspension", "Brakes", "Engine", "Interior", "Exterior"]
+        var upgradeLines = ["Date,Odometer,Description,Brand,Category,Cost,Notes"]
+        upgradeLines.reserveCapacity(101)
+        for index in 0..<100 {
+            let year = 2024 + (index / 336)
+            let month = ((index % 336) / 28) + 1
+            let day = (index % 28) + 1
+            let odometer = 40_000 + index * 700
+            let category = categories[index % categories.count]
+            let dateStr = String(format: "%04d-%02d-%02d", year, month, day)
+            upgradeLines.append("\(dateStr),\(odometer),Mod Part #\(index),OpenDiff Racing,\(category),349.99,Mod Note #\(index)")
+        }
+        let upgradeSummary = try client.importLubeLoggerCsv(
+            vehicleId: car.id,
+            csvData: Data(upgradeLines.joined(separator: "\n").utf8),
+            kindOverride: .upgrade,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(upgradeSummary.importedCount, 100)
+
+        for index in 0..<25 {
+            let month = (index % 12) + 1
+            let day = (index % 28) + 1
+            let dateStr = String(format: "2026-%02d-%02d", month, day)
+            _ = try client.createModification(
+                NewModification(
+                    vehicleId: car.id,
+                    partName: "Linked Mod #\(index)",
+                    brand: "OpenDiff Pro",
+                    category: categories[index % categories.count],
+                    installDate: dateStr,
+                    installOdometer: Int64(150_000 + index * 400),
+                    costCents: Int64(45_000 + index * 1_500),
+                    notes: "Linked mod note #\(index)",
+                    maintenanceRuleId: ruleIds[index]
+                ),
+                referenceDate: refDate
+            )
+        }
+
+        var measuredItemCount = 0
+        var measuredCharCount = 0
+        measure {
+            do {
+                let snapshot = try client.database.getVehicleSnapshotAsOf(
+                    vehicleId: car.id,
+                    referenceDate: refDate
+                )
+
+                var charTotal = 0
+                charTotal += Formatting.vehicleTitle(snapshot.vehicle).count
+                if let currentOdom = snapshot.currentOdometer {
+                    charTotal += Formatting.odometer(currentOdom).count
+                }
+
+                // 1. MaintenanceView baseline prep (25 rules): group due vs upcoming & format countdowns
+                var dueStatuses: [MaintenanceEvaluation] = []
+                var upcomingStatuses: [MaintenanceEvaluation] = []
+                for evaluation in snapshot.maintenanceStatuses {
+                    switch evaluation.status {
+                    case .overdue, .dueSoon:
+                        dueStatuses.append(evaluation)
+                    case .ok, .unknown:
+                        upcomingStatuses.append(evaluation)
+                    }
+                    let metrics = Formatting.visibleCountdownMetrics(for: evaluation)
+                    if let odomRemaining = metrics.odometerRemaining {
+                        charTotal += Formatting.maintenanceOdometerCountdown(odomRemaining).count
+                    }
+                    if let daysRemaining = metrics.daysRemaining {
+                        charTotal += Formatting.maintenanceDaysCountdown(daysRemaining).count
+                    }
+                    if let dueOdometer = evaluation.dueOdometer {
+                        charTotal += Formatting.odometer(dueOdometer).count
+                    }
+                }
+
+                // 2. LogsView baseline prep (350 records): filter, sort, & format rows
+                let filteredServiceOnly = snapshot.serviceRecords.filter { $0.kind == .service }
+                let filteredRepairsOnly = snapshot.serviceRecords.filter { $0.kind == .repair }
+                let reverseChronologicalLogs = snapshot.serviceRecords.sorted {
+                    ($0.date, $0.id) > ($1.date, $1.id)
+                }
+                for record in reverseChronologicalLogs {
+                    charTotal += Formatting.cents(record.costCents).count
+                    charTotal += Formatting.serviceKindTitle(record.kind).count
+                    charTotal += Formatting.odometer(record.odometer).count
+                }
+
+                // 3. FuelView baseline prep (500 entries + segments): reverse segments & format rows
+                let reversedSegments = Array(snapshot.fuelStats.segments.reversed())
+                if let overall = snapshot.fuelStats.overallEconomyHundredths {
+                    charTotal += Formatting.economyHundredths(overall).count
+                }
+                charTotal += Formatting.milliunits(snapshot.fuelStats.totalFuelMilliunits).count
+                charTotal += Formatting.odometer(snapshot.fuelStats.trackedDistance).count
+                charTotal += Formatting.cents(snapshot.fuelStats.totalCostCents).count
+                for segment in reversedSegments {
+                    if let segmentMpg = segment.economyHundredths {
+                        charTotal += Formatting.economyHundredths(segmentMpg).count
+                    }
+                    charTotal += Formatting.odometer(segment.distance).count
+                    charTotal += Formatting.milliunits(segment.fuelMilliunits).count
+                    charTotal += Formatting.cents(segment.costCents).count
+                }
+                for entry in snapshot.fuelEntries {
+                    charTotal += Formatting.cents(entry.costCents).count
+                    if let odometer = entry.odometer {
+                        charTotal += Formatting.odometer(odometer).count
+                    }
+                    charTotal += Formatting.milliunits(entry.fuelMilliunits).count
+                    if let unitPriceDisplay = Formatting.effectiveUnitPriceDisplay(
+                        totalCostCents: entry.costCents,
+                        volumeMilliunits: entry.fuelMilliunits
+                    ) {
+                        charTotal += unitPriceDisplay.count
+                    }
+                }
+
+                // 4. ModsView baseline prep (125 modifications): category filter, O(M*R) rule scan, & format rows
+                let filteredMods = snapshot.modifications.filter { $0.category == "Suspension" }
+                for item in snapshot.buildCostSummary.byCategory {
+                    charTotal += Formatting.cents(item.totalCostCents).count
+                }
+                for mod in snapshot.modifications {
+                    if let ruleId = mod.maintenanceRuleId,
+                       let linked = snapshot.maintenanceStatuses.first(where: { $0.rule.id == ruleId }) {
+                        charTotal += linked.rule.name.count
+                    }
+                    charTotal += Formatting.cents(mod.costCents).count
+                    if let installOdom = mod.installOdometer {
+                        charTotal += Formatting.odometer(installOdom).count
+                    }
+                }
+
+                measuredItemCount =
+                    dueStatuses.count
+                    + upcomingStatuses.count
+                    + reverseChronologicalLogs.count
+                    + snapshot.fuelEntries.count
+                    + snapshot.modifications.count
+                    + (filteredServiceOnly.count + filteredRepairsOnly.count + filteredMods.count - filteredServiceOnly.count - filteredRepairsOnly.count - filteredMods.count)
+                measuredCharCount = charTotal
+            } catch {
+                XCTFail("Baseline 1,000-entry frame data prep benchmark failed: \(error)")
+            }
+        }
+
+        XCTAssertEqual(measuredItemCount, 1_000)
+        XCTAssertGreaterThan(measuredCharCount, 0)
+    }
 }

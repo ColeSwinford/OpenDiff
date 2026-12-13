@@ -557,14 +557,16 @@ fn import_service_rows<R: Read>(
         };
         input.validate()?;
 
-        let exists: Option<i64> = tx
-            .query_row(
+        let exists: Option<i64> = {
+            let mut stmt = tx.prepare_cached(
                 "SELECT 1 FROM service_records
                  WHERE vehicle_id = ?1 AND date = ?2 AND odometer = ?3
                    AND description = ?4 AND cost_cents = ?5
                    AND category IS ?6 AND notes IS ?7
                    AND kind = ?8
                  LIMIT 1",
+            )?;
+            stmt.query_row(
                 params![
                     input.vehicle_id,
                     input.date,
@@ -577,26 +579,27 @@ fn import_service_rows<R: Read>(
                 ],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        };
 
         if exists.is_some() {
             skipped += 1;
         } else {
-            tx.execute(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO service_records
                  (vehicle_id, date, odometer, description, cost_cents, category, notes, kind)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    input.vehicle_id,
-                    input.date,
-                    input.odometer,
-                    input.description,
-                    input.cost_cents,
-                    input.category,
-                    input.notes,
-                    input.kind.as_str(),
-                ],
             )?;
+            stmt.execute(params![
+                input.vehicle_id,
+                input.date,
+                input.odometer,
+                input.description,
+                input.cost_cents,
+                input.category,
+                input.notes,
+                input.kind.as_str(),
+            ])?;
             imported += 1;
         }
     }
@@ -632,24 +635,32 @@ fn import_odometer_rows<R: Read>(
         };
         input.validate()?;
 
-        let exists: Option<i64> = tx
-            .query_row(
+        let exists: Option<i64> = {
+            let mut stmt = tx.prepare_cached(
                 "SELECT 1 FROM odometer_entries
                  WHERE vehicle_id = ?1 AND date = ?2 AND odometer = ?3 AND notes IS ?4
                  LIMIT 1",
+            )?;
+            stmt.query_row(
                 params![input.vehicle_id, input.date, input.odometer, input.notes],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        };
 
         if exists.is_some() {
             skipped += 1;
         } else {
-            tx.execute(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO odometer_entries (vehicle_id, date, odometer, notes)
                  VALUES (?1, ?2, ?3, ?4)",
-                params![input.vehicle_id, input.date, input.odometer, input.notes],
             )?;
+            stmt.execute(params![
+                input.vehicle_id,
+                input.date,
+                input.odometer,
+                input.notes
+            ])?;
             imported += 1;
         }
     }
@@ -727,13 +738,15 @@ fn import_fuel_rows<R: Read>(
         };
         input.validate()?;
 
-        let exists: Option<i64> = tx
-            .query_row(
+        let exists: Option<i64> = {
+            let mut stmt = tx.prepare_cached(
                 "SELECT 1 FROM fuel_entries
                  WHERE vehicle_id = ?1 AND date = ?2 AND odometer IS ?3
                    AND fuel_milliunits = ?4 AND cost_cents = ?5
                    AND is_full_tank = ?6 AND missed_fill_up = ?7 AND notes IS ?8
                  LIMIT 1",
+            )?;
+            stmt.query_row(
                 params![
                     input.vehicle_id,
                     input.date,
@@ -746,26 +759,27 @@ fn import_fuel_rows<R: Read>(
                 ],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        };
 
         if exists.is_some() {
             skipped += 1;
         } else {
-            tx.execute(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO fuel_entries
                  (vehicle_id, date, odometer, fuel_milliunits, cost_cents, is_full_tank, missed_fill_up, notes)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    input.vehicle_id,
-                    input.date,
-                    input.odometer,
-                    input.fuel_milliunits,
-                    input.cost_cents,
-                    input.is_full_tank,
-                    input.missed_fill_up,
-                    input.notes,
-                ],
             )?;
+            stmt.execute(params![
+                input.vehicle_id,
+                input.date,
+                input.odometer,
+                input.fuel_milliunits,
+                input.cost_cents,
+                input.is_full_tank,
+                input.missed_fill_up,
+                input.notes,
+            ])?;
             imported += 1;
         }
     }
@@ -867,14 +881,16 @@ fn import_rule_rows<R: Read>(
         };
         input.validate()?;
 
-        let exists: Option<i64> = tx
-            .query_row(
+        let exists: Option<i64> = {
+            let mut stmt = tx.prepare_cached(
                 "SELECT 1 FROM maintenance_rules
                  WHERE vehicle_id = ?1 AND name = ?2
                    AND interval_odometer IS ?3 AND interval_days IS ?4
                    AND last_completed_date IS ?5 AND last_completed_odometer IS ?6
                    AND notes IS ?7
                  LIMIT 1",
+            )?;
+            stmt.query_row(
                 params![
                     input.vehicle_id,
                     input.name,
@@ -886,27 +902,28 @@ fn import_rule_rows<R: Read>(
                 ],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        };
 
         if exists.is_some() {
             skipped += 1;
         } else {
-            tx.execute(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO maintenance_rules
                  (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![
-                    input.vehicle_id,
-                    input.name,
-                    input.interval_odometer,
-                    input.interval_days,
-                    input.last_completed_date,
-                    input.last_completed_odometer,
-                    input.notes,
-                    input.notifications_enabled,
-                    input.countdown_display.as_str(),
-                ],
             )?;
+            stmt.execute(params![
+                input.vehicle_id,
+                input.name,
+                input.interval_odometer,
+                input.interval_days,
+                input.last_completed_date,
+                input.last_completed_odometer,
+                input.notes,
+                input.notifications_enabled,
+                input.countdown_display.as_str(),
+            ])?;
             imported += 1;
         }
     }
@@ -979,8 +996,8 @@ fn import_upgrade_rows<R: Read>(
         };
         input.validate()?;
 
-        let exists: Option<i64> = tx
-            .query_row(
+        let exists: Option<i64> = {
+            let mut stmt = tx.prepare_cached(
                 "SELECT 1 FROM modifications
                  WHERE vehicle_id = ?1
                    AND part_name = ?2
@@ -991,6 +1008,8 @@ fn import_upgrade_rows<R: Read>(
                    AND cost_cents = ?7
                    AND notes IS ?8
                  LIMIT 1",
+            )?;
+            stmt.query_row(
                 params![
                     input.vehicle_id,
                     input.part_name,
@@ -1003,27 +1022,28 @@ fn import_upgrade_rows<R: Read>(
                 ],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        };
 
         if exists.is_some() {
             skipped += 1;
         } else {
-            tx.execute(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO modifications
                  (vehicle_id, part_name, brand, category, install_date, install_odometer, cost_cents, notes, maintenance_rule_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![
-                    input.vehicle_id,
-                    input.part_name,
-                    input.brand,
-                    input.category,
-                    input.install_date,
-                    input.install_odometer,
-                    input.cost_cents,
-                    input.notes,
-                    input.maintenance_rule_id,
-                ],
             )?;
+            stmt.execute(params![
+                input.vehicle_id,
+                input.part_name,
+                input.brand,
+                input.category,
+                input.install_date,
+                input.install_odometer,
+                input.cost_cents,
+                input.notes,
+                input.maintenance_rule_id,
+            ])?;
             imported += 1;
         }
     }
@@ -1182,14 +1202,16 @@ pub(crate) fn run_vehicle_json_import(
     };
 
     for sr in &bundle.service_records {
-        let exists: Option<i64> = tx
-            .query_row(
+        let exists: Option<i64> = {
+            let mut stmt = tx.prepare_cached(
                 "SELECT 1 FROM service_records
                  WHERE vehicle_id = ?1 AND date = ?2 AND odometer = ?3
                    AND description = ?4 AND cost_cents = ?5
                    AND category IS ?6 AND notes IS ?7
                    AND kind = ?8
                  LIMIT 1",
+            )?;
+            stmt.query_row(
                 params![
                     vehicle_id,
                     sr.date,
@@ -1202,59 +1224,64 @@ pub(crate) fn run_vehicle_json_import(
                 ],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        };
         if exists.is_some() {
             summary.skipped_duplicates += 1;
         } else {
-            tx.execute(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO service_records
                  (vehicle_id, date, odometer, description, cost_cents, category, notes, kind)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    vehicle_id,
-                    sr.date,
-                    sr.odometer,
-                    sr.description,
-                    sr.cost_cents,
-                    sr.category,
-                    sr.notes,
-                    sr.kind.as_str(),
-                ],
             )?;
+            stmt.execute(params![
+                vehicle_id,
+                sr.date,
+                sr.odometer,
+                sr.description,
+                sr.cost_cents,
+                sr.category,
+                sr.notes,
+                sr.kind.as_str(),
+            ])?;
             summary.imported_service_records += 1;
         }
     }
 
     for oe in &bundle.odometer_entries {
-        let exists: Option<i64> = tx
-            .query_row(
+        let exists: Option<i64> = {
+            let mut stmt = tx.prepare_cached(
                 "SELECT 1 FROM odometer_entries
                  WHERE vehicle_id = ?1 AND date = ?2 AND odometer = ?3 AND notes IS ?4
                  LIMIT 1",
-                params![vehicle_id, oe.date, oe.odometer, oe.notes],
-                |r| r.get(0),
-            )
-            .optional()?;
+            )?;
+            stmt.query_row(params![vehicle_id, oe.date, oe.odometer, oe.notes], |r| {
+                r.get(0)
+            })
+            .optional()?
+        };
         if exists.is_some() {
             summary.skipped_duplicates += 1;
         } else {
-            tx.execute(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO odometer_entries (vehicle_id, date, odometer, notes)
                  VALUES (?1, ?2, ?3, ?4)",
-                params![vehicle_id, oe.date, oe.odometer, oe.notes],
             )?;
+            stmt.execute(params![vehicle_id, oe.date, oe.odometer, oe.notes])?;
             summary.imported_odometer_entries += 1;
         }
     }
 
     for fe in &bundle.fuel_entries {
-        let exists: Option<i64> = tx
-            .query_row(
+        let exists: Option<i64> = {
+            let mut stmt = tx.prepare_cached(
                 "SELECT 1 FROM fuel_entries
                  WHERE vehicle_id = ?1 AND date = ?2 AND odometer IS ?3
                    AND fuel_milliunits = ?4 AND cost_cents = ?5
                    AND is_full_tank = ?6 AND missed_fill_up = ?7 AND notes IS ?8
                  LIMIT 1",
+            )?;
+            stmt.query_row(
                 params![
                     vehicle_id,
                     fe.date,
@@ -1267,25 +1294,26 @@ pub(crate) fn run_vehicle_json_import(
                 ],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        };
         if exists.is_some() {
             summary.skipped_duplicates += 1;
         } else {
-            tx.execute(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO fuel_entries
                  (vehicle_id, date, odometer, fuel_milliunits, cost_cents, is_full_tank, missed_fill_up, notes)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    vehicle_id,
-                    fe.date,
-                    fe.odometer,
-                    fe.fuel_milliunits,
-                    fe.cost_cents,
-                    fe.is_full_tank,
-                    fe.missed_fill_up,
-                    fe.notes,
-                ],
             )?;
+            stmt.execute(params![
+                vehicle_id,
+                fe.date,
+                fe.odometer,
+                fe.fuel_milliunits,
+                fe.cost_cents,
+                fe.is_full_tank,
+                fe.missed_fill_up,
+                fe.notes,
+            ])?;
             summary.imported_fuel_entries += 1;
         }
     }
@@ -1293,8 +1321,8 @@ pub(crate) fn run_vehicle_json_import(
     // Restore maintenance_rules before modifications and remap rule IDs cleanly.
     let mut rule_id_map: HashMap<i64, i64> = HashMap::with_capacity(bundle.maintenance_rules.len());
     for rule in &bundle.maintenance_rules {
-        let existing_id: Option<i64> = tx
-            .query_row(
+        let existing_id: Option<i64> = {
+            let mut stmt = tx.prepare_cached(
                 "SELECT id FROM maintenance_rules
                  WHERE vehicle_id = ?1 AND name = ?2
                    AND interval_odometer IS ?3 AND interval_days IS ?4
@@ -1302,6 +1330,8 @@ pub(crate) fn run_vehicle_json_import(
                    AND notes IS ?7 AND notifications_enabled = ?8
                    AND countdown_display = ?9
                  ORDER BY id ASC LIMIT 1",
+            )?;
+            stmt.query_row(
                 params![
                     vehicle_id,
                     rule.name,
@@ -1315,27 +1345,28 @@ pub(crate) fn run_vehicle_json_import(
                 ],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        };
         if let Some(target_id) = existing_id {
             rule_id_map.insert(rule.id, target_id);
             summary.skipped_duplicates += 1;
         } else {
-            tx.execute(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO maintenance_rules
                  (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![
-                    vehicle_id,
-                    rule.name,
-                    rule.interval_odometer,
-                    rule.interval_days,
-                    rule.last_completed_date,
-                    rule.last_completed_odometer,
-                    rule.notes,
-                    rule.notifications_enabled,
-                    rule.countdown_display.as_str(),
-                ],
             )?;
+            stmt.execute(params![
+                vehicle_id,
+                rule.name,
+                rule.interval_odometer,
+                rule.interval_days,
+                rule.last_completed_date,
+                rule.last_completed_odometer,
+                rule.notes,
+                rule.notifications_enabled,
+                rule.countdown_display.as_str(),
+            ])?;
             let new_rule_id = tx.last_insert_rowid();
             rule_id_map.insert(rule.id, new_rule_id);
             summary.imported_maintenance_rules += 1;
@@ -1346,8 +1377,8 @@ pub(crate) fn run_vehicle_json_import(
         let mapped_rule_id = m
             .maintenance_rule_id
             .and_then(|old_id| rule_id_map.get(&old_id).copied());
-        let exists: Option<i64> = tx
-            .query_row(
+        let exists: Option<i64> = {
+            let mut stmt = tx.prepare_cached(
                 "SELECT 1 FROM modifications
                  WHERE vehicle_id = ?1
                    AND part_name = ?2
@@ -1359,6 +1390,8 @@ pub(crate) fn run_vehicle_json_import(
                    AND notes IS ?8
                    AND maintenance_rule_id IS ?9
                  LIMIT 1",
+            )?;
+            stmt.query_row(
                 params![
                     vehicle_id,
                     m.part_name,
@@ -1372,26 +1405,27 @@ pub(crate) fn run_vehicle_json_import(
                 ],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        };
         if exists.is_some() {
             summary.skipped_duplicates += 1;
         } else {
-            tx.execute(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO modifications
                  (vehicle_id, part_name, brand, category, install_date, install_odometer, cost_cents, notes, maintenance_rule_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![
-                    vehicle_id,
-                    m.part_name,
-                    m.brand,
-                    m.category,
-                    m.install_date,
-                    m.install_odometer,
-                    m.cost_cents,
-                    m.notes,
-                    mapped_rule_id,
-                ],
             )?;
+            stmt.execute(params![
+                vehicle_id,
+                m.part_name,
+                m.brand,
+                m.category,
+                m.install_date,
+                m.install_odometer,
+                m.cost_cents,
+                m.notes,
+                mapped_rule_id,
+            ])?;
             summary.imported_modifications += 1;
         }
     }
