@@ -140,24 +140,30 @@ final class OpenDiffStore: ObservableObject {
             DarwinDatabaseNotificationBridge.ensureRegistered()
         }
         if let client {
-            self.worker = OpenDiffBackgroundWorker(client: client)
-            self.hasCompletedBootstrap = true
-            self.pragmaStatus = client.pragmaStatus
-            self.lastImportSummary = client.lastImportSummary
-            self.lastImportSummaryTitle = client.lastImportSummary.map {
-                "Last CSV Import: \(Formatting.importKindTitle($0.kind))"
-            }
-            let preparedActive = client.activeVehicleSnapshot.map(PreparedVehicleState.init(snapshot:))
+            let pragmaStatus = client.pragmaStatus
+            let lastImportSummary = client.lastImportSummary
+            let bootstrapSnapshot = client.bootstrapSnapshot
+            let activeSnapshot = client.activeVehicleSnapshot
+            let allVehicles = client.vehicles
+            let preparedActive = activeSnapshot.map(PreparedVehicleState.init(snapshot:))
             let preparedGarage = PreparedGarageVehicleRow.buildList(
-                from: client.vehicles,
-                activeSnapshot: client.activeVehicleSnapshot,
+                from: allVehicles,
+                activeSnapshot: activeSnapshot,
                 currentOdometerText: preparedActive?.currentOdometerText
             )
+
+            self.hasCompletedBootstrap = true
+            self.pragmaStatus = pragmaStatus
+            self.lastImportSummary = lastImportSummary
+            self.lastImportSummaryTitle = lastImportSummary.map {
+                "Last CSV Import: \(Formatting.importKindTitle($0.kind))"
+            }
             apply(
-                client.bootstrapSnapshot,
+                bootstrapSnapshot,
                 preparedVehicleState: preparedActive,
                 preparedGarageVehicles: preparedGarage
             )
+            self.worker = OpenDiffBackgroundWorker(client: client)
         }
     }
 

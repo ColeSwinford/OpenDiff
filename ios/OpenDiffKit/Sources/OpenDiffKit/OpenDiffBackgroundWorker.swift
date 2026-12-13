@@ -140,8 +140,8 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
+        let payload = makeBootstrapPayload(for: client, evaluationsByVehicle: evaluations)
         let worker = OpenDiffBackgroundWorker(client: client)
-        let payload = worker.makeBootstrapPayload(evaluationsByVehicle: evaluations)
         return (worker, payload)
     }
 
@@ -157,11 +157,12 @@ public actor OpenDiffBackgroundWorker {
         return (vehicleState, garageVehicles)
     }
 
-    private func makeBootstrapPayload(
+    private nonisolated static func makeBootstrapPayload(
+        for client: OpenDiffClient,
         evaluationsByVehicle: [Int64: [MaintenanceEvaluation]]
     ) -> OpenDiffBootstrapPayload {
         let snapshot = client.bootstrapSnapshot
-        let prepared = Self.preparePresentationState(for: snapshot)
+        let prepared = preparePresentationState(for: snapshot)
         return OpenDiffBootstrapPayload(
             snapshot: snapshot,
             preparedVehicleState: prepared.vehicleState,
@@ -170,6 +171,12 @@ public actor OpenDiffBackgroundWorker {
             evaluationsByVehicle: evaluationsByVehicle,
             lastImportSummary: client.lastImportSummary
         )
+    }
+
+    private func makeBootstrapPayload(
+        evaluationsByVehicle: [Int64: [MaintenanceEvaluation]]
+    ) -> OpenDiffBootstrapPayload {
+        Self.makeBootstrapPayload(for: client, evaluationsByVehicle: evaluationsByVehicle)
     }
 
     private func makeSnapshotResult(

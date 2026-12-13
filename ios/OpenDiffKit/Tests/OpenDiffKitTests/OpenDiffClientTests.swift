@@ -1978,9 +1978,9 @@ final class OpenDiffClientTests: XCTestCase {
 
     func testMeasureOptimizedThousandEntryFrameDataPrepPerformance() async throws {
         let refDate = "2026-12-15"
-        let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
+        let worker = try await OpenDiffBackgroundWorker.openInMemory(referenceDate: refDate)
 
-        let car = try client.createVehicle(
+        let car = try await worker.createVehicle(
             NewVehicle(
                 year: 2022,
                 make: "Subaru",
@@ -1991,8 +1991,9 @@ final class OpenDiffClientTests: XCTestCase {
                 icon: OpenDiffClient.defaultVehicleIcon,
                 colorHex: OpenDiffClient.defaultVehicleColorHex
             ),
+            includeEvaluations: false,
             referenceDate: refDate
-        )
+        ).value
 
         var fuelLines = ["Date,Odometer,FuelConsumed,Cost,IsFillToFull,MissedFuelUp,Notes"]
         fuelLines.reserveCapacity(501)
@@ -2004,12 +2005,13 @@ final class OpenDiffClientTests: XCTestCase {
             let dateStr = String(format: "%04d-%02d-%02d", year, month, day)
             fuelLines.append("\(dateStr),\(odometer),12.500,43.75,true,false,Fuel #\(index)")
         }
-        let fuelSummary = try client.importLubeLoggerCsv(
+        let fuelSummary = try await worker.importLubeLoggerCsv(
             vehicleId: car.id,
             csvData: Data(fuelLines.joined(separator: "\n").utf8),
             kindOverride: .fuel,
+            includeEvaluations: false,
             referenceDate: refDate
-        )
+        ).value
         XCTAssertEqual(fuelSummary.importedCount, 500)
 
         var serviceLines = ["Date,Odometer,Description,Cost,Category,Notes"]
@@ -2022,12 +2024,13 @@ final class OpenDiffClientTests: XCTestCase {
             let dateStr = String(format: "%04d-%02d-%02d", year, month, day)
             serviceLines.append("\(dateStr),\(odometer),Service Item #\(index),89.50,Maintenance,Service Note #\(index)")
         }
-        let serviceSummary = try client.importLubeLoggerCsv(
+        let serviceSummary = try await worker.importLubeLoggerCsv(
             vehicleId: car.id,
             csvData: Data(serviceLines.joined(separator: "\n").utf8),
             kindOverride: .service,
+            includeEvaluations: false,
             referenceDate: refDate
-        )
+        ).value
         XCTAssertEqual(serviceSummary.importedCount, 250)
 
         var repairLines = ["Date,Odometer,Description,Cost,Category,Notes"]
@@ -2040,12 +2043,13 @@ final class OpenDiffClientTests: XCTestCase {
             let dateStr = String(format: "%04d-%02d-%02d", year, month, day)
             repairLines.append("\(dateStr),\(odometer),Repair Item #\(index),245.00,Powertrain,Repair Note #\(index)")
         }
-        let repairSummary = try client.importLubeLoggerCsv(
+        let repairSummary = try await worker.importLubeLoggerCsv(
             vehicleId: car.id,
             csvData: Data(repairLines.joined(separator: "\n").utf8),
             kindOverride: .repair,
+            includeEvaluations: false,
             referenceDate: refDate
-        )
+        ).value
         XCTAssertEqual(repairSummary.importedCount, 100)
 
         var ruleIds: [Int64] = []
@@ -2061,7 +2065,7 @@ final class OpenDiffClientTests: XCTestCase {
                 display = .days
             }
             let baselineOdom = Int64(162_000 + (index * 300))
-            let rule = try client.createMaintenanceRule(
+            let rule = try await worker.createMaintenanceRule(
                 NewMaintenanceRule(
                     vehicleId: car.id,
                     name: "Baseline Rule #\(index)",
@@ -2073,8 +2077,9 @@ final class OpenDiffClientTests: XCTestCase {
                     notificationsEnabled: index % 2 == 0,
                     countdownDisplay: display
                 ),
+                includeEvaluations: false,
                 referenceDate: refDate
-            )
+            ).value
             ruleIds.append(rule.id)
         }
         XCTAssertEqual(ruleIds.count, 25)
@@ -2091,19 +2096,20 @@ final class OpenDiffClientTests: XCTestCase {
             let dateStr = String(format: "%04d-%02d-%02d", year, month, day)
             upgradeLines.append("\(dateStr),\(odometer),Mod Part #\(index),OpenDiff Racing,\(category),349.99,Mod Note #\(index)")
         }
-        let upgradeSummary = try client.importLubeLoggerCsv(
+        let upgradeSummary = try await worker.importLubeLoggerCsv(
             vehicleId: car.id,
             csvData: Data(upgradeLines.joined(separator: "\n").utf8),
             kindOverride: .upgrade,
+            includeEvaluations: false,
             referenceDate: refDate
-        )
+        ).value
         XCTAssertEqual(upgradeSummary.importedCount, 100)
 
         for index in 0..<25 {
             let month = (index % 12) + 1
             let day = (index % 28) + 1
             let dateStr = String(format: "2026-%02d-%02d", month, day)
-            _ = try client.createModification(
+            _ = try await worker.createModification(
                 NewModification(
                     vehicleId: car.id,
                     partName: "Linked Mod #\(index)",
@@ -2115,12 +2121,12 @@ final class OpenDiffClientTests: XCTestCase {
                     notes: "Linked mod note #\(index)",
                     maintenanceRuleId: ruleIds[index]
                 ),
+                includeEvaluations: false,
                 referenceDate: refDate
             )
         }
 
         // Snapshot load and PreparedVehicleState construction run once off @MainActor inside OpenDiffBackgroundWorker.
-        let worker = OpenDiffBackgroundWorker(client: client)
         let payload = try await worker.loadBootstrapPayload(
             includeEvaluations: false,
             referenceDate: refDate
