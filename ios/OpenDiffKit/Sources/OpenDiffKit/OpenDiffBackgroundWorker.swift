@@ -318,10 +318,25 @@ public actor OpenDiffBackgroundWorker {
 
     public func createVehicle(
         _ input: NewVehicle,
+        initialOdometer: Int64? = nil,
         includeEvaluations: Bool = true,
-        referenceDate: String = todayIsoDate()
+        referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerMutationResult<Vehicle> {
+        if let initialOdometer, initialOdometer < 0 {
+            throw FfiError.NegativeValue(field: "odometer", value: initialOdometer)
+        }
         let created = try client.createVehicle(input, referenceDate: referenceDate)
+        if let initialOdometer, initialOdometer >= 0 {
+            _ = try client.database.createOdometerEntry(
+                input: NewOdometerEntry(
+                    vehicleId: created.id,
+                    date: referenceDate,
+                    odometer: initialOdometer,
+                    notes: "Initial odometer"
+                )
+            )
+            try client.refreshAll(referenceDate: referenceDate)
+        }
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
@@ -341,7 +356,7 @@ public actor OpenDiffBackgroundWorker {
 
         let created = try client.createVehicle(input, referenceDate: anchorDate)
 
-        if let initialOdometer, initialOdometer > 0 {
+        if let initialOdometer, initialOdometer >= 0 {
             _ = try client.database.createOdometerEntry(
                 input: NewOdometerEntry(
                     vehicleId: created.id,

@@ -658,6 +658,18 @@ private struct MaintenanceRuleEditorSheet: View {
         return parsed > 0
     }
 
+    private var isMileageCountdownActive: Bool {
+        guard hasValidOdometerInterval else { return false }
+        if hasValidDaysInterval {
+            return countdownDisplay == .both || countdownDisplay == .miles
+        }
+        return true
+    }
+
+    private var showsMissingOdometerMileageHint: Bool {
+        store.currentOdometer == nil && isMileageCountdownActive
+    }
+
     private var nameValidationError: String? {
         name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Required" : nil
     }
@@ -861,6 +873,15 @@ private struct MaintenanceRuleEditorSheet: View {
                     }
                     .padding(.vertical, 2)
                 }
+
+                if showsMissingOdometerMileageHint {
+                    Label(
+                        "Record an odometer reading for this vehicle before a mileage countdown will appear.",
+                        systemImage: "gauge"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
             }
 
             Section("Last Completed Baseline (Optional)") {
@@ -925,6 +946,7 @@ private struct MaintenanceRuleEditorSheet: View {
         .openDiffDismissKeyboardOnTap()
         .navigationTitle(existingRule == nil ? "Add Maintenance Rule" : "Edit Maintenance Rule")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(existingRule == nil ? .automatic : .hidden, for: .tabBar)
         .onAppear {
             dismissKeyboard()
         }

@@ -170,7 +170,7 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
                 )
             }
 
-            Section("Vehicle or Equipment") {
+            Section {
                 NumericTextField(
                     placeholder: "Year (Optional for Equipment)",
                     text: $yearText,
@@ -212,6 +212,10 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
                     isInvalid: hasAttemptedSave && odometerValidationError != nil,
                     message: odometerValidationError
                 )
+            } header: {
+                Text("Vehicle or Equipment")
+            } footer: {
+                Text("Adding your current odometer activates mileage-based maintenance countdowns immediately.")
             }
 
             Section("Details (Optional)") {

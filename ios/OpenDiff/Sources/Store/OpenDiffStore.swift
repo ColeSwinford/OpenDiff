@@ -262,9 +262,10 @@ final class OpenDiffStore: ObservableObject {
     // MARK: - Vehicle CRUD
 
     @discardableResult
-    func createVehicle(_ input: NewVehicle) async throws -> Vehicle {
+    func createVehicle(_ input: NewVehicle, initialOdometer: Int64? = nil) async throws -> Vehicle {
         let result = try await requireWorker().createVehicle(
             input,
+            initialOdometer: initialOdometer,
             includeEvaluations: !isHeadless
         )
         apply(result)

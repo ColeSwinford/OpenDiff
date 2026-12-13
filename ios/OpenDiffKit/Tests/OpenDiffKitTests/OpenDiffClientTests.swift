@@ -1616,6 +1616,25 @@ final class OpenDiffClientTests: XCTestCase {
         XCTAssertEqual(selectedCarSnapshot.activeSnapshot?.vehicle.id, car.id)
         XCTAssertEqual(selectedCarSnapshot.vehicles.count, 2)
 
+        let zeroMileVehicle = try await worker.createVehicle(
+            NewVehicle(
+                year: 2026,
+                make: "Toyota",
+                model: "GR86",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: OpenDiffClient.defaultVehicleIcon,
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            initialOdometer: 0,
+            includeEvaluations: false,
+            referenceDate: "2026-05-15"
+        )
+        XCTAssertEqual(zeroMileVehicle.snapshot.activeSnapshot?.currentOdometer, 0)
+        XCTAssertEqual(zeroMileVehicle.snapshot.activeSnapshot?.odometerEntries.first?.odometer, 0)
+        _ = try await worker.deleteVehicle(id: zeroMileVehicle.value.id, referenceDate: "2026-05-15")
+
         _ = try await worker.deleteVehicle(id: secondVehicle.id, referenceDate: "2026-05-15")
         let afterDeletingAll = try await worker.deleteVehicle(id: car.id, referenceDate: "2026-05-15")
         XCTAssertTrue(afterDeletingAll.snapshot.vehicles.isEmpty)
