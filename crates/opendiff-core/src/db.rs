@@ -1552,6 +1552,9 @@ impl Database {
         self.ensure_vehicle_exists(vehicle_id)?;
         let tx = self.conn.transaction()?;
         let summary = run_lubelogger_import(&tx, vehicle_id, reader, kind_override)?;
+        if summary.kind != ImportKind::Rule && summary.imported_count > 0 {
+            Self::anchor_uninitialized_mileage_rules_on(&tx, vehicle_id)?;
+        }
         tx.commit()?;
         Ok(summary)
     }
@@ -1580,6 +1583,9 @@ impl Database {
             kind_override,
             file_name.as_deref(),
         )?;
+        if summary.kind != ImportKind::Rule && summary.imported_count > 0 {
+            Self::anchor_uninitialized_mileage_rules_on(&tx, vehicle_id)?;
+        }
         tx.commit()?;
         Ok(summary)
     }

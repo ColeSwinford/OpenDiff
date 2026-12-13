@@ -19,8 +19,9 @@ public struct PreparedMaintenanceRow: Equatable, Sendable, Identifiable {
     public let dueOdometerText: String?
     public let dueDateText: String?
     public let notes: String?
+    public let isAwaitingOdometer: Bool
 
-    public init(evaluation: MaintenanceEvaluation) {
+    public init(evaluation: MaintenanceEvaluation, vehicleHasOdometer: Bool = true) {
         let presentation = PreparedVehicleState.statusPresentation(for: evaluation.status)
         let countdown = Formatting.visibleCountdownMetrics(for: evaluation)
 
@@ -80,6 +81,15 @@ public struct PreparedMaintenanceRow: Equatable, Sendable, Identifiable {
         self.dueOdometerText = evaluation.dueOdometer.map { "Due at \(Formatting.odometer($0))" }
         self.dueDateText = evaluation.dueDate.map { "Due on \($0)" }
         self.notes = evaluation.rule.notes.flatMap { $0.isEmpty ? nil : $0 }
+        let hasMileageInterval = evaluation.rule.intervalOdometer != nil
+        let hasDaysInterval = evaluation.rule.intervalDays != nil
+        let expectsMileageDisplay = !hasDaysInterval
+            || evaluation.rule.countdownDisplay == .both
+            || evaluation.rule.countdownDisplay == .miles
+        self.isAwaitingOdometer = !vehicleHasOdometer
+            && odomText == nil
+            && hasMileageInterval
+            && expectsMileageDisplay
     }
 }
 
@@ -292,6 +302,7 @@ public struct PreparedVehicleState: Equatable, Sendable {
     public let exportSheetDescription: String
 
     // Maintenance
+    public let hasRulesAwaitingOdometer: Bool
     public let maintenanceRows: [PreparedMaintenanceRow]
     public let dueMaintenanceRows: [PreparedMaintenanceRow]
     public let upcomingMaintenanceRows: [PreparedMaintenanceRow]
@@ -341,14 +352,22 @@ public struct PreparedVehicleState: Equatable, Sendable {
         )
         self.evaluationsByRuleId = evaluationsMap
 
+        let hasRecordedOdometer = snapshot.currentOdometer != nil
         var allMaint: [PreparedMaintenanceRow] = []
         allMaint.reserveCapacity(snapshot.maintenanceStatuses.count)
         var overdueRows: [PreparedMaintenanceRow] = []
         var dueSoonRows: [PreparedMaintenanceRow] = []
         var upcomingRows: [PreparedMaintenanceRow] = []
+        var anyAwaitingOdometer = false
 
         for evaluation in snapshot.maintenanceStatuses {
-            let row = PreparedMaintenanceRow(evaluation: evaluation)
+            let row = PreparedMaintenanceRow(
+                evaluation: evaluation,
+                vehicleHasOdometer: hasRecordedOdometer
+            )
+            if row.isAwaitingOdometer {
+                anyAwaitingOdometer = true
+            }
             allMaint.append(row)
             switch evaluation.status {
             case .overdue:
@@ -359,6 +378,7 @@ public struct PreparedVehicleState: Equatable, Sendable {
                 upcomingRows.append(row)
             }
         }
+        self.hasRulesAwaitingOdometer = anyAwaitingOdometer
         self.maintenanceRows = allMaint
         self.dueMaintenanceRows = overdueRows + dueSoonRows
         self.upcomingMaintenanceRows = upcomingRows

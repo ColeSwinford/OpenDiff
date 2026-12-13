@@ -46,6 +46,13 @@ struct MaintenanceView: View {
                                         .lineLimit(1)
                                         .openDiffNumeric()
                                         .animation(.snappy, value: prepared.currentOdometerText)
+
+                                        if prepared.currentOdometerText == nil && prepared.hasRulesAwaitingOdometer {
+                                            Label("Add odometer for mi", systemImage: "gauge")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
                                     }
 
                                     Spacer()
@@ -250,7 +257,7 @@ private struct MaintenanceEvaluationRow: View {
                 )
             }
 
-            if row.odometerCountdownText != nil || row.daysCountdownText != nil {
+            if row.odometerCountdownText != nil || row.isAwaitingOdometer || row.daysCountdownText != nil {
                 HStack(spacing: 16) {
                     if let odomCountdown = row.odometerCountdownText {
                         HStack(spacing: 5) {
@@ -260,6 +267,14 @@ private struct MaintenanceEvaluationRow: View {
                         }
                         .font(.subheadline)
                         .foregroundStyle(row.odometerIsOverdue ? .red : .secondary)
+                        .lineLimit(1)
+                    } else if row.isAwaitingOdometer {
+                        HStack(spacing: 5) {
+                            Image(systemName: "gauge")
+                            Text("Add odometer for mi")
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                     }
 

@@ -1780,6 +1780,9 @@ final class OpenDiffClientTests: XCTestCase {
         )
         XCTAssertNil(deferredRuleStep.value.lastCompletedOdometer)
         XCTAssertNil(deferredRuleStep.snapshot.activeSnapshot?.maintenanceStatuses.first?.odometerRemaining)
+        XCTAssertNil(deferredRuleStep.preparedVehicleState?.currentOdometerText)
+        XCTAssertEqual(deferredRuleStep.preparedVehicleState?.hasRulesAwaitingOdometer, true)
+        XCTAssertEqual(deferredRuleStep.preparedVehicleState?.upcomingMaintenanceRows.first?.isAwaitingOdometer, true)
 
         let firstOdomStep = try await worker.createOdometerEntry(
             NewOdometerEntry(vehicleId: deferredCar.id, date: "2026-05-16", odometer: 10_000, notes: nil),
@@ -1789,6 +1792,8 @@ final class OpenDiffClientTests: XCTestCase {
         XCTAssertEqual(evalAfterFirstOdom.rule.lastCompletedOdometer, 10_000)
         XCTAssertEqual(evalAfterFirstOdom.odometerRemaining, 6_000)
         XCTAssertEqual(firstOdomStep.preparedVehicleState?.currentOdometerText, "10,000 mi")
+        XCTAssertEqual(firstOdomStep.preparedVehicleState?.hasRulesAwaitingOdometer, false)
+        XCTAssertEqual(firstOdomStep.preparedVehicleState?.upcomingMaintenanceRows.first?.isAwaitingOdometer, false)
         XCTAssertEqual(firstOdomStep.preparedVehicleState?.upcomingMaintenanceRows.first?.odometerCountdownText, "6,000 mi left")
 
         let secondOdomStep = try await worker.createOdometerEntry(
