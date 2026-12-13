@@ -23,6 +23,13 @@ Every feature, query, migration, or parser change MUST include tests across both
 1. **Unit Tests (`src/**`):** Fast in-memory tests (`Connection::open_in_memory()`) covering domain logic, interval calculations, validation failures (bad dates, negative costs/odometer), and `NotFound` errors.
 2. **File-Backed Integration Tests (`crates/opendiff-core/tests/**`):** End-to-end data pipeline tests using `tempfile::tempdir()` against real `.sqlite` files on disk. Must verify `journal_mode == "delete"`, `synchronous == 2` (`FULL`), `foreign_keys == 1`, zero `-wal`/`-shm` sidecar files after writes, and migration idempotency.
 
+## Performance & 120Hz UI Guardrails
+Preserve Rust/SQLite throughput and 120Hz ProMotion frame pacing across future changes:
+1. **Prepared Statements & Indexes:** Use `prepare_cached(...)` and composite `vehicle_id` indexes for repeated SQLite queries while keeping iCloud-safe pragmas (`journal_mode = DELETE`, `synchronous = FULL`, `foreign_keys = ON`) untouched.
+2. **Off-Main-Actor Presentation Prep:** Compute sorted, filtered, grouped, and formatted display models inside `PreparedVehicleState` on `OpenDiffBackgroundWorker` rather than inside SwiftUI `body` blocks.
+3. **Zero Per-Row FFI or Formatting in Views:** Never call UniFFI functions or `Formatting.*` per row inside scrolling `List` / `ScrollView` row bodies; read preformatted strings and $O(1)$ lookup maps from `PreparedVehicleState`.
+4. **No Offscreen Overdraw on Scrolling Rows:** Never apply `.shadow(...)`, `.blur(...)`, or `.glassEffect(...)` modifiers to scrolling `List` rows (reserve Liquid Glass for floating navigation/toolbar/camera HUD chrome).
+
 ## Mandatory Change Loop Protocol
 Before concluding any implementation task, you MUST execute and pass all checks:
 1. `cargo fmt --all -- --check` (run `cargo fmt --all` if needed)
