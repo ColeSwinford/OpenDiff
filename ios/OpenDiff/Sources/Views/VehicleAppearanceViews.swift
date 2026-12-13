@@ -247,12 +247,6 @@ struct VehicleAvatarView: View {
                     outlineColor: extremeOutlineColor
                 )
                 .foregroundStyle(silhouetteColor)
-                .shadow(
-                    color: extremeOutlineColor ?? .clear,
-                    radius: extremeOutlineColor == nil ? 0 : 0.75,
-                    x: 0,
-                    y: 0
-                )
             } else {
                 VehicleIconGlyph(icon: icon, resolvedEmoji: resolvedGlyph, size: size)
             }

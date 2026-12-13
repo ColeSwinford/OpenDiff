@@ -24,7 +24,8 @@ struct MaintenanceView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let vehicle = store.selectedVehicle {
+                if let vehicle = store.selectedVehicle,
+                   let prepared = store.preparedVehicleState {
                     List {
                         Section {
                             Button {
@@ -33,18 +34,18 @@ struct MaintenanceView: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(Formatting.vehicleTitle(vehicle))
+                                        Text(prepared.vehicleTitle)
                                             .font(.headline)
                                             .lineLimit(1)
                                         Text(
-                                            store.currentOdometer.map { "Odometer: \(Formatting.odometer($0))" }
+                                            prepared.currentOdometerText.map { "Odometer: \($0)" }
                                                 ?? "Odometer: Not recorded"
                                         )
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                         .openDiffNumeric()
-                                        .animation(.snappy, value: store.currentOdometer)
+                                        .animation(.snappy, value: prepared.currentOdometerText)
                                     }
 
                                     Spacer()
@@ -60,71 +61,31 @@ struct MaintenanceView: View {
                             .accessibilityLabel("Update Odometer")
                         }
 
-                        Section("Maintenance Rules") {
-                            if store.maintenanceEvaluations.isEmpty {
+                        if prepared.maintenanceRows.isEmpty {
+                            Section("Maintenance Rules") {
                                 ContentUnavailableView(
                                     "No Maintenance Rules",
                                     systemImage: "wrench.and.screwdriver",
                                     description: Text("Add recurring mileage or time-based service rules.")
                                 )
-                            } else {
-                                ForEach(store.maintenanceEvaluations, id: \.rule.id) { evaluation in
-                                    NavigationLink {
-                                        MaintenanceRuleEditorSheet(
-                                            vehicleId: evaluation.rule.vehicleId,
-                                            existingRule: evaluation.rule,
-                                            onLogCompletion: { liveEval in
-                                                completingRule = RuleEvaluationSheetItem(evaluation: liveEval)
-                                            }
-                                        )
-                                    } label: {
-                                        MaintenanceEvaluationRow(evaluation: evaluation)
+                            }
+                        } else {
+                            if !prepared.dueMaintenanceRows.isEmpty {
+                                Section("Due & Overdue") {
+                                    ForEach(prepared.dueMaintenanceRows) { row in
+                                        maintenanceRuleRow(row, vehicleId: vehicle.id)
                                     }
-                                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                        Button {
-                                            OpenDiffHaptics.selection()
-                                            completingRule = RuleEvaluationSheetItem(evaluation: evaluation)
-                                        } label: {
-                                            Label("Complete", systemImage: "checkmark.circle.fill")
-                                        }
-                                        .tint(.green)
-                                    }
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                        Button(role: .destructive) {
-                                            Task {
-                                                await store.deleteMaintenanceRule(id: evaluation.rule.id)
-                                            }
-                                        } label: {
-                                            Label("Delete", systemImage: "trash")
-                                        }
+                                }
+                            }
 
-                                        Button {
-                                            editingRule = RuleSheetItem(rule: evaluation.rule)
-                                        } label: {
-                                            Label("Edit", systemImage: "pencil")
-                                        }
-                                        .tint(.blue)
-                                    }
-                                    .contextMenu {
-                                        Button {
-                                            completingRule = RuleEvaluationSheetItem(evaluation: evaluation)
-                                        } label: {
-                                            Label("Log Completion", systemImage: "checkmark.circle")
-                                        }
-
-                                        Button {
-                                            editingRule = RuleSheetItem(rule: evaluation.rule)
-                                        } label: {
-                                            Label("Edit Schedule", systemImage: "pencil")
-                                        }
-
-                                        Button(role: .destructive) {
-                                            Task {
-                                                await store.deleteMaintenanceRule(id: evaluation.rule.id)
-                                            }
-                                        } label: {
-                                            Label("Delete", systemImage: "trash")
-                                        }
+                            if !prepared.upcomingMaintenanceRows.isEmpty {
+                                Section(
+                                    prepared.dueMaintenanceRows.isEmpty
+                                        ? "Maintenance Rules"
+                                        : "Upcoming"
+                                ) {
+                                    ForEach(prepared.upcomingMaintenanceRows) { row in
+                                        maintenanceRuleRow(row, vehicleId: vehicle.id)
                                     }
                                 }
                             }
@@ -185,73 +146,147 @@ struct MaintenanceView: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func maintenanceRuleRow(_ row: PreparedMaintenanceRow, vehicleId: Int64) -> some View {
+        NavigationLink {
+            if let existingRule = store.maintenanceEvaluation(id: row.id)?.rule {
+                MaintenanceRuleEditorSheet(
+                    vehicleId: vehicleId,
+                    existingRule: existingRule,
+                    onLogCompletion: { liveEval in
+                        completingRule = RuleEvaluationSheetItem(evaluation: liveEval)
+                    }
+                )
+            }
+        } label: {
+            MaintenanceEvaluationRow(row: row)
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                OpenDiffHaptics.selection()
+                if let evaluation = store.maintenanceEvaluation(id: row.id) {
+                    completingRule = RuleEvaluationSheetItem(evaluation: evaluation)
+                }
+            } label: {
+                Label("Complete", systemImage: "checkmark.circle.fill")
+            }
+            .tint(.green)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                Task {
+                    await store.deleteMaintenanceRule(id: row.id)
+                }
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+
+            Button {
+                if let rule = store.maintenanceEvaluation(id: row.id)?.rule {
+                    editingRule = RuleSheetItem(rule: rule)
+                }
+            } label: {
+                Label("Edit", systemImage: "pencil")
+            }
+            .tint(.blue)
+        }
+        .contextMenu {
+            Button {
+                if let evaluation = store.maintenanceEvaluation(id: row.id) {
+                    completingRule = RuleEvaluationSheetItem(evaluation: evaluation)
+                }
+            } label: {
+                Label("Log Completion", systemImage: "checkmark.circle")
+            }
+
+            Button {
+                if let rule = store.maintenanceEvaluation(id: row.id)?.rule {
+                    editingRule = RuleSheetItem(rule: rule)
+                }
+            } label: {
+                Label("Edit Schedule", systemImage: "pencil")
+            }
+
+            Button(role: .destructive) {
+                Task {
+                    await store.deleteMaintenanceRule(id: row.id)
+                }
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+    }
 }
 
 private struct MaintenanceEvaluationRow: View {
-    let evaluation: MaintenanceEvaluation
+    let row: PreparedMaintenanceRow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 6) {
-                Text(evaluation.rule.name)
+                Text(row.title)
                     .font(.headline)
                     .lineLimit(1)
 
-                Image(systemName: evaluation.rule.notificationsEnabled ? "bell.fill" : "bell.slash")
+                Image(systemName: row.notificationsEnabled ? "bell.fill" : "bell.slash")
                     .font(.caption)
                     .foregroundStyle(
-                        evaluation.rule.notificationsEnabled
+                        row.notificationsEnabled
                             ? Color.secondary
                             : Color.secondary.opacity(0.55)
                     )
                     .accessibilityLabel(
-                        evaluation.rule.notificationsEnabled
+                        row.notificationsEnabled
                             ? "Notifications enabled"
                             : "Notifications disabled"
                     )
 
                 Spacer()
-                DueStatusBadge(status: evaluation.status)
+                DueStatusBadge(
+                    status: row.status,
+                    label: row.statusLabel,
+                    systemImage: row.statusSystemImage
+                )
             }
 
-            let countdown = Formatting.visibleCountdownMetrics(for: evaluation)
-            if !countdown.isEmpty {
+            if row.odometerCountdownText != nil || row.daysCountdownText != nil {
                 HStack(spacing: 16) {
-                    if let odomRemaining = countdown.odometerRemaining {
+                    if let odomCountdown = row.odometerCountdownText {
                         HStack(spacing: 5) {
                             Image(systemName: "gauge")
-                            Text(Formatting.maintenanceOdometerCountdown(odomRemaining))
+                            Text(odomCountdown)
                                 .openDiffNumeric()
                         }
                         .font(.subheadline)
-                        .foregroundStyle(odomRemaining <= 0 ? .red : .secondary)
+                        .foregroundStyle(row.odometerIsOverdue ? .red : .secondary)
                         .lineLimit(1)
                     }
 
-                    if let daysRemaining = countdown.daysRemaining {
+                    if let daysCountdown = row.daysCountdownText {
                         HStack(spacing: 5) {
                             Image(systemName: "calendar")
-                            Text(Formatting.maintenanceDaysCountdown(daysRemaining))
+                            Text(daysCountdown)
                                 .openDiffNumeric()
                         }
                         .font(.subheadline)
-                        .foregroundStyle(daysRemaining <= 0 ? .red : .secondary)
+                        .foregroundStyle(row.daysIsOverdue ? .red : .secondary)
                         .lineLimit(1)
                     }
                 }
             }
 
-            if evaluation.dueOdometer != nil || evaluation.dueDate != nil {
+            if row.dueOdometerText != nil || row.dueDateText != nil {
                 HStack(spacing: 12) {
-                    if let dueOdometer = evaluation.dueOdometer {
-                        Text("Due at \(Formatting.odometer(dueOdometer))")
+                    if let dueOdometerText = row.dueOdometerText {
+                        Text(dueOdometerText)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .openDiffNumeric()
                     }
-                    if let dueDate = evaluation.dueDate {
-                        Text("Due on \(dueDate)")
+                    if let dueDateText = row.dueDateText {
+                        Text(dueDateText)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -260,7 +295,7 @@ private struct MaintenanceEvaluationRow: View {
                 }
             }
 
-            if let notes = evaluation.rule.notes, !notes.isEmpty {
+            if let notes = row.notes {
                 Text(notes)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -273,18 +308,14 @@ private struct MaintenanceEvaluationRow: View {
 
 struct DueStatusBadge: View {
     let status: DueStatus
+    var label: String? = nil
+    var systemImage: String? = nil
 
-    private var label: String {
-        switch status {
-        case .ok:
-            return "OK"
-        case .dueSoon:
-            return "Due Soon"
-        case .overdue:
-            return "Overdue"
-        case .unknown:
-            return "Unknown"
+    private var resolvedPresentation: (label: String, systemImage: String) {
+        if let label, let systemImage {
+            return (label, systemImage)
         }
+        return PreparedVehicleState.statusPresentation(for: status)
     }
 
     private var color: Color {
@@ -300,21 +331,9 @@ struct DueStatusBadge: View {
         }
     }
 
-    private var systemImage: String {
-        switch status {
-        case .ok:
-            return "checkmark.circle.fill"
-        case .dueSoon:
-            return "clock.fill"
-        case .overdue:
-            return "exclamationmark.triangle.fill"
-        case .unknown:
-            return "questionmark.circle"
-        }
-    }
-
     var body: some View {
-        StatusPill(text: label, systemImage: systemImage, color: color)
+        let presentation = resolvedPresentation
+        StatusPill(text: presentation.label, systemImage: presentation.systemImage, color: color)
     }
 }
 

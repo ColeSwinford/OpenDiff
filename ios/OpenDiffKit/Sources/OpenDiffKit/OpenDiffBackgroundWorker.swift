@@ -33,17 +33,23 @@ public struct OnboardingBaselineRuleSeed: Sendable, Hashable {
 
 public struct OpenDiffBootstrapPayload: Sendable, Equatable {
     public let snapshot: AppBootstrapSnapshot
+    public let preparedVehicleState: PreparedVehicleState?
+    public let preparedGarageVehicles: [PreparedGarageVehicleRow]
     public let pragmaStatus: PragmaStatus?
     public let evaluationsByVehicle: [Int64: [MaintenanceEvaluation]]
     public let lastImportSummary: ImportSummary?
 
     public init(
         snapshot: AppBootstrapSnapshot,
+        preparedVehicleState: PreparedVehicleState? = nil,
+        preparedGarageVehicles: [PreparedGarageVehicleRow] = [],
         pragmaStatus: PragmaStatus?,
         evaluationsByVehicle: [Int64: [MaintenanceEvaluation]],
         lastImportSummary: ImportSummary?
     ) {
         self.snapshot = snapshot
+        self.preparedVehicleState = preparedVehicleState
+        self.preparedGarageVehicles = preparedGarageVehicles
         self.pragmaStatus = pragmaStatus
         self.evaluationsByVehicle = evaluationsByVehicle
         self.lastImportSummary = lastImportSummary
@@ -52,6 +58,8 @@ public struct OpenDiffBootstrapPayload: Sendable, Equatable {
 
 public struct WorkerSnapshotResult: Sendable, Equatable {
     public let snapshot: AppBootstrapSnapshot
+    public let preparedVehicleState: PreparedVehicleState?
+    public let preparedGarageVehicles: [PreparedGarageVehicleRow]
     public let pragmaStatus: PragmaStatus?
     public let previousEvaluations: [Int64: [MaintenanceEvaluation]]
     public let currentEvaluations: [Int64: [MaintenanceEvaluation]]
@@ -59,12 +67,16 @@ public struct WorkerSnapshotResult: Sendable, Equatable {
 
     public init(
         snapshot: AppBootstrapSnapshot,
+        preparedVehicleState: PreparedVehicleState? = nil,
+        preparedGarageVehicles: [PreparedGarageVehicleRow] = [],
         pragmaStatus: PragmaStatus?,
         previousEvaluations: [Int64: [MaintenanceEvaluation]],
         currentEvaluations: [Int64: [MaintenanceEvaluation]],
         lastImportSummary: ImportSummary?
     ) {
         self.snapshot = snapshot
+        self.preparedVehicleState = preparedVehicleState
+        self.preparedGarageVehicles = preparedGarageVehicles
         self.pragmaStatus = pragmaStatus
         self.previousEvaluations = previousEvaluations
         self.currentEvaluations = currentEvaluations
@@ -75,6 +87,8 @@ public struct WorkerSnapshotResult: Sendable, Equatable {
 public struct WorkerMutationResult<Value: Sendable & Equatable>: Sendable, Equatable {
     public let value: Value
     public let snapshot: AppBootstrapSnapshot
+    public let preparedVehicleState: PreparedVehicleState?
+    public let preparedGarageVehicles: [PreparedGarageVehicleRow]
     public let pragmaStatus: PragmaStatus?
     public let previousEvaluations: [Int64: [MaintenanceEvaluation]]
     public let currentEvaluations: [Int64: [MaintenanceEvaluation]]
@@ -83,6 +97,8 @@ public struct WorkerMutationResult<Value: Sendable & Equatable>: Sendable, Equat
     public init(
         value: Value,
         snapshot: AppBootstrapSnapshot,
+        preparedVehicleState: PreparedVehicleState? = nil,
+        preparedGarageVehicles: [PreparedGarageVehicleRow] = [],
         pragmaStatus: PragmaStatus?,
         previousEvaluations: [Int64: [MaintenanceEvaluation]],
         currentEvaluations: [Int64: [MaintenanceEvaluation]],
@@ -90,6 +106,8 @@ public struct WorkerMutationResult<Value: Sendable & Equatable>: Sendable, Equat
     ) {
         self.value = value
         self.snapshot = snapshot
+        self.preparedVehicleState = preparedVehicleState
+        self.preparedGarageVehicles = preparedGarageVehicles
         self.pragmaStatus = pragmaStatus
         self.previousEvaluations = previousEvaluations
         self.currentEvaluations = currentEvaluations
@@ -122,13 +140,72 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        let payload = OpenDiffBootstrapPayload(
-            snapshot: client.bootstrapSnapshot,
+        let worker = OpenDiffBackgroundWorker(client: client)
+        let payload = worker.makeBootstrapPayload(evaluationsByVehicle: evaluations)
+        return (worker, payload)
+    }
+
+    private nonisolated static func preparePresentationState(
+        for snapshot: AppBootstrapSnapshot
+    ) -> (vehicleState: PreparedVehicleState?, garageVehicles: [PreparedGarageVehicleRow]) {
+        let vehicleState = snapshot.activeSnapshot.map(PreparedVehicleState.init(snapshot:))
+        let garageVehicles = PreparedGarageVehicleRow.buildList(
+            from: snapshot.vehicles,
+            activeSnapshot: snapshot.activeSnapshot,
+            currentOdometerText: vehicleState?.currentOdometerText
+        )
+        return (vehicleState, garageVehicles)
+    }
+
+    private func makeBootstrapPayload(
+        evaluationsByVehicle: [Int64: [MaintenanceEvaluation]]
+    ) -> OpenDiffBootstrapPayload {
+        let snapshot = client.bootstrapSnapshot
+        let prepared = Self.preparePresentationState(for: snapshot)
+        return OpenDiffBootstrapPayload(
+            snapshot: snapshot,
+            preparedVehicleState: prepared.vehicleState,
+            preparedGarageVehicles: prepared.garageVehicles,
             pragmaStatus: client.pragmaStatus,
-            evaluationsByVehicle: evaluations,
+            evaluationsByVehicle: evaluationsByVehicle,
             lastImportSummary: client.lastImportSummary
         )
-        return (OpenDiffBackgroundWorker(client: client), payload)
+    }
+
+    private func makeSnapshotResult(
+        previousEvaluations: [Int64: [MaintenanceEvaluation]] = [:],
+        currentEvaluations: [Int64: [MaintenanceEvaluation]] = [:]
+    ) -> WorkerSnapshotResult {
+        let snapshot = client.bootstrapSnapshot
+        let prepared = Self.preparePresentationState(for: snapshot)
+        return WorkerSnapshotResult(
+            snapshot: snapshot,
+            preparedVehicleState: prepared.vehicleState,
+            preparedGarageVehicles: prepared.garageVehicles,
+            pragmaStatus: client.pragmaStatus,
+            previousEvaluations: previousEvaluations,
+            currentEvaluations: currentEvaluations,
+            lastImportSummary: client.lastImportSummary
+        )
+    }
+
+    private func makeMutationResult<Value: Sendable & Equatable>(
+        value: Value,
+        previousEvaluations: [Int64: [MaintenanceEvaluation]] = [:],
+        currentEvaluations: [Int64: [MaintenanceEvaluation]] = [:]
+    ) -> WorkerMutationResult<Value> {
+        let snapshot = client.bootstrapSnapshot
+        let prepared = Self.preparePresentationState(for: snapshot)
+        return WorkerMutationResult(
+            value: value,
+            snapshot: snapshot,
+            preparedVehicleState: prepared.vehicleState,
+            preparedGarageVehicles: prepared.garageVehicles,
+            pragmaStatus: client.pragmaStatus,
+            previousEvaluations: previousEvaluations,
+            currentEvaluations: currentEvaluations,
+            lastImportSummary: client.lastImportSummary
+        )
     }
 
     public static func openInMemory(
@@ -174,12 +251,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return OpenDiffBootstrapPayload(
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            evaluationsByVehicle: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeBootstrapPayload(evaluationsByVehicle: evaluations)
     }
 
     public func selectVehicle(
@@ -188,6 +260,14 @@ public actor OpenDiffBackgroundWorker {
     ) throws -> AppBootstrapSnapshot {
         try client.selectVehicle(vehicleId, referenceDate: referenceDate)
         return client.bootstrapSnapshot
+    }
+
+    public func selectVehiclePrepared(
+        _ vehicleId: Int64?,
+        referenceDate: String = Formatting.todayIsoDateString()
+    ) throws -> WorkerSnapshotResult {
+        try client.selectVehicle(vehicleId, referenceDate: referenceDate)
+        return makeSnapshotResult()
     }
 
     public func refreshAll(
@@ -201,12 +281,9 @@ public actor OpenDiffBackgroundWorker {
         let currentEvaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerSnapshotResult(
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
+        return makeSnapshotResult(
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -215,6 +292,13 @@ public actor OpenDiffBackgroundWorker {
     ) throws -> AppBootstrapSnapshot {
         try client.refreshSelectedVehicleData(referenceDate: referenceDate)
         return client.bootstrapSnapshot
+    }
+
+    public func refreshSelectedVehiclePrepared(
+        referenceDate: String = Formatting.todayIsoDateString()
+    ) throws -> WorkerSnapshotResult {
+        try client.refreshSelectedVehicleData(referenceDate: referenceDate)
+        return makeSnapshotResult()
     }
 
     public func allVehicleMaintenanceEvaluations(
@@ -234,14 +318,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerMutationResult(
-            value: created,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            previousEvaluations: [:],
-            currentEvaluations: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeMutationResult(value: created, currentEvaluations: evaluations)
     }
 
     public func createVehicleWithOnboardingSetup(
@@ -294,14 +371,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: anchorDate)
             : [:]
-        return WorkerMutationResult(
-            value: created,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            previousEvaluations: [:],
-            currentEvaluations: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeMutationResult(value: created, currentEvaluations: evaluations)
     }
 
     public func updateVehicle(
@@ -314,14 +384,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerMutationResult(
-            value: updated,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            previousEvaluations: [:],
-            currentEvaluations: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeMutationResult(value: updated, currentEvaluations: evaluations)
     }
 
     public func deleteVehicle(
@@ -333,13 +396,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerSnapshotResult(
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            previousEvaluations: [:],
-            currentEvaluations: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeSnapshotResult(currentEvaluations: evaluations)
     }
 
     // MARK: - Maintenance Rules
@@ -353,14 +410,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerMutationResult(
-            value: created,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            previousEvaluations: [:],
-            currentEvaluations: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeMutationResult(value: created, currentEvaluations: evaluations)
     }
 
     public func updateMaintenanceRule(
@@ -373,14 +423,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerMutationResult(
-            value: updated,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            previousEvaluations: [:],
-            currentEvaluations: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeMutationResult(value: updated, currentEvaluations: evaluations)
     }
 
     public func completeMaintenanceRule(
@@ -432,13 +475,10 @@ public actor OpenDiffBackgroundWorker {
             includeEvaluations: includeEvaluations,
             referenceDate: referenceDate
         )
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: created,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -451,13 +491,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerSnapshotResult(
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            previousEvaluations: [:],
-            currentEvaluations: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeSnapshotResult(currentEvaluations: evaluations)
     }
 
     // MARK: - Fuel Entries
@@ -478,13 +512,10 @@ public actor OpenDiffBackgroundWorker {
             includeEvaluations: includeEvaluations,
             referenceDate: referenceDate
         )
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: created,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -503,13 +534,10 @@ public actor OpenDiffBackgroundWorker {
             includeEvaluations: includeEvaluations,
             referenceDate: referenceDate
         )
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: updated,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -522,13 +550,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerSnapshotResult(
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            previousEvaluations: [:],
-            currentEvaluations: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeSnapshotResult(currentEvaluations: evaluations)
     }
 
     // MARK: - Service Records
@@ -549,13 +571,10 @@ public actor OpenDiffBackgroundWorker {
             includeEvaluations: includeEvaluations,
             referenceDate: referenceDate
         )
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: created,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -574,13 +593,10 @@ public actor OpenDiffBackgroundWorker {
             includeEvaluations: includeEvaluations,
             referenceDate: referenceDate
         )
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: updated,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -593,13 +609,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerSnapshotResult(
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            previousEvaluations: [:],
-            currentEvaluations: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeSnapshotResult(currentEvaluations: evaluations)
     }
 
     // MARK: - Odometer Entries
@@ -620,13 +630,10 @@ public actor OpenDiffBackgroundWorker {
             includeEvaluations: includeEvaluations,
             referenceDate: referenceDate
         )
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: created,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -645,13 +652,10 @@ public actor OpenDiffBackgroundWorker {
             includeEvaluations: includeEvaluations,
             referenceDate: referenceDate
         )
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: updated,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -664,13 +668,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerSnapshotResult(
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            previousEvaluations: [:],
-            currentEvaluations: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeSnapshotResult(currentEvaluations: evaluations)
     }
 
     // MARK: - Modifications & Build Log
@@ -691,13 +689,10 @@ public actor OpenDiffBackgroundWorker {
             includeEvaluations: includeEvaluations,
             referenceDate: referenceDate
         )
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: created,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -722,13 +717,10 @@ public actor OpenDiffBackgroundWorker {
             includeEvaluations: includeEvaluations,
             referenceDate: referenceDate
         )
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: result,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -747,13 +739,10 @@ public actor OpenDiffBackgroundWorker {
             includeEvaluations: includeEvaluations,
             referenceDate: referenceDate
         )
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: updated,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -766,13 +755,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerSnapshotResult(
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
-            previousEvaluations: [:],
-            currentEvaluations: evaluations,
-            lastImportSummary: client.lastImportSummary
-        )
+        return makeSnapshotResult(currentEvaluations: evaluations)
     }
 
     // MARK: - LubeLogger CSV Import & JSON Restore
@@ -796,13 +779,10 @@ public actor OpenDiffBackgroundWorker {
         let currentEvaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: summary,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -825,13 +805,10 @@ public actor OpenDiffBackgroundWorker {
         let currentEvaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: summary,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 
@@ -847,13 +824,10 @@ public actor OpenDiffBackgroundWorker {
         let currentEvaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return WorkerMutationResult(
+        return makeMutationResult(
             value: summary,
-            snapshot: client.bootstrapSnapshot,
-            pragmaStatus: client.pragmaStatus,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations,
-            lastImportSummary: client.lastImportSummary
+            currentEvaluations: currentEvaluations
         )
     }
 

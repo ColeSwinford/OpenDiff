@@ -114,7 +114,10 @@ final class OpenDiffStore: ObservableObject {
     @Published private(set) var modifications: [Modification] = []
     @Published private(set) var buildCostSummary: BuildCostSummary?
     @Published private(set) var lastImportSummary: ImportSummary?
+    @Published private(set) var lastImportSummaryTitle: String?
     @Published private(set) var lastJsonImportSummary: JsonImportSummary?
+    @Published private(set) var preparedVehicleState: PreparedVehicleState?
+    @Published private(set) var preparedGarageVehicles: [PreparedGarageVehicleRow] = []
     @Published private(set) var databaseURL: URL?
     @Published private(set) var storageLocation: DatabaseStorageLocation?
     @Published private(set) var pragmaStatus: PragmaStatus?
@@ -141,7 +144,20 @@ final class OpenDiffStore: ObservableObject {
             self.hasCompletedBootstrap = true
             self.pragmaStatus = client.pragmaStatus
             self.lastImportSummary = client.lastImportSummary
-            apply(client.bootstrapSnapshot)
+            self.lastImportSummaryTitle = client.lastImportSummary.map {
+                "Last CSV Import: \(Formatting.importKindTitle($0.kind))"
+            }
+            let preparedActive = client.activeVehicleSnapshot.map(PreparedVehicleState.init(snapshot:))
+            let preparedGarage = PreparedGarageVehicleRow.buildList(
+                from: client.vehicles,
+                activeSnapshot: client.activeVehicleSnapshot,
+                currentOdometerText: preparedActive?.currentOdometerText
+            )
+            apply(
+                client.bootstrapSnapshot,
+                preparedVehicleState: preparedActive,
+                preparedGarageVehicles: preparedGarage
+            )
         }
     }
 
@@ -211,9 +227,7 @@ final class OpenDiffStore: ObservableObject {
         self.worker = openedWorker
         self.databaseURL = location.url
         self.storageLocation = location.storageLocation
-        self.pragmaStatus = payload.pragmaStatus
-        self.lastImportSummary = payload.lastImportSummary
-        apply(payload.snapshot)
+        apply(payload)
         scheduleNotificationSync(
             currentEvaluations: payload.evaluationsByVehicle,
             lowPriority: true
@@ -222,8 +236,8 @@ final class OpenDiffStore: ObservableObject {
 
     func selectVehicle(_ vehicleId: Int64?) async {
         do {
-            let snapshot = try await requireWorker().selectVehicle(vehicleId)
-            apply(snapshot)
+            let result = try await requireWorker().selectVehiclePrepared(vehicleId)
+            apply(result)
         } catch {
             presentError(error)
         }
@@ -235,8 +249,8 @@ final class OpenDiffStore: ObservableObject {
     }
 
     func refreshSelectedVehicleData() async throws {
-        let snapshot = try await requireWorker().refreshSelectedVehicleData()
-        apply(snapshot)
+        let result = try await requireWorker().refreshSelectedVehiclePrepared()
+        apply(result)
     }
 
     // MARK: - Vehicle CRUD
@@ -684,6 +698,37 @@ final class OpenDiffStore: ObservableObject {
         try await requireWorker().exportLubeLoggerCsvs(vehicleId: vehicleId)
     }
 
+    // MARK: - O(1) Raw Record Lookup Helpers
+
+    func maintenanceEvaluation(id: Int64) -> MaintenanceEvaluation? {
+        preparedVehicleState?.evaluationsByRuleId[id]
+            ?? maintenanceEvaluations.first { $0.rule.id == id }
+    }
+
+    func serviceRecord(id: Int64) -> ServiceRecord? {
+        preparedVehicleState?.serviceRecordsById[id]
+            ?? serviceRecords.first { $0.id == id }
+    }
+
+    func odometerEntry(id: Int64) -> OdometerEntry? {
+        preparedVehicleState?.odometerEntriesById[id]
+            ?? odometerEntries.first { $0.id == id }
+    }
+
+    func fuelEntry(id: Int64) -> FuelEntry? {
+        preparedVehicleState?.fuelEntriesById[id]
+            ?? fuelEntries.first { $0.id == id }
+    }
+
+    func modification(id: Int64) -> Modification? {
+        preparedVehicleState?.modificationsById[id]
+            ?? modifications.first { $0.id == id }
+    }
+
+    func vehicle(id: Int64) -> Vehicle? {
+        vehicles.first { $0.id == id }
+    }
+
     // MARK: - Error Handling
 
     func dismissError() {
@@ -731,21 +776,53 @@ final class OpenDiffStore: ObservableObject {
         }
     }
 
+    private func apply(_ payload: OpenDiffBootstrapPayload) {
+        pragmaStatus = payload.pragmaStatus
+        lastImportSummary = payload.lastImportSummary
+        lastImportSummaryTitle = payload.lastImportSummary.map {
+            "Last CSV Import: \(Formatting.importKindTitle($0.kind))"
+        }
+        apply(
+            payload.snapshot,
+            preparedVehicleState: payload.preparedVehicleState,
+            preparedGarageVehicles: payload.preparedGarageVehicles
+        )
+    }
+
     private func apply(_ result: WorkerSnapshotResult) {
         pragmaStatus = result.pragmaStatus
         lastImportSummary = result.lastImportSummary
-        apply(result.snapshot)
+        lastImportSummaryTitle = result.lastImportSummary.map {
+            "Last CSV Import: \(Formatting.importKindTitle($0.kind))"
+        }
+        apply(
+            result.snapshot,
+            preparedVehicleState: result.preparedVehicleState,
+            preparedGarageVehicles: result.preparedGarageVehicles
+        )
     }
 
     private func apply<Value>(_ result: WorkerMutationResult<Value>) {
         pragmaStatus = result.pragmaStatus
         lastImportSummary = result.lastImportSummary
-        apply(result.snapshot)
+        lastImportSummaryTitle = result.lastImportSummary.map {
+            "Last CSV Import: \(Formatting.importKindTitle($0.kind))"
+        }
+        apply(
+            result.snapshot,
+            preparedVehicleState: result.preparedVehicleState,
+            preparedGarageVehicles: result.preparedGarageVehicles
+        )
     }
 
-    private func apply(_ snapshot: AppBootstrapSnapshot) {
+    private func apply(
+        _ snapshot: AppBootstrapSnapshot,
+        preparedVehicleState precomputedState: PreparedVehicleState? = nil,
+        preparedGarageVehicles precomputedGarage: [PreparedGarageVehicleRow]? = nil
+    ) {
         vehicles = snapshot.vehicles
         if let active = snapshot.activeSnapshot {
+            let resolvedPrepared = precomputedState ?? PreparedVehicleState(snapshot: active)
             selectedVehicleId = active.vehicle.id
             currentOdometer = active.currentOdometer
             serviceRecords = active.serviceRecords
@@ -755,6 +832,12 @@ final class OpenDiffStore: ObservableObject {
             fuelEconomyStats = active.fuelStats
             modifications = active.modifications
             buildCostSummary = active.buildCostSummary
+            preparedVehicleState = resolvedPrepared
+            preparedGarageVehicles = precomputedGarage ?? PreparedGarageVehicleRow.buildList(
+                from: snapshot.vehicles,
+                activeSnapshot: active,
+                currentOdometerText: resolvedPrepared.currentOdometerText
+            )
         } else {
             selectedVehicleId = nil
             currentOdometer = nil
@@ -765,6 +848,12 @@ final class OpenDiffStore: ObservableObject {
             fuelEconomyStats = nil
             modifications = []
             buildCostSummary = nil
+            preparedVehicleState = nil
+            preparedGarageVehicles = precomputedGarage ?? PreparedGarageVehicleRow.buildList(
+                from: snapshot.vehicles,
+                activeSnapshot: nil,
+                currentOdometerText: nil
+            )
         }
     }
 

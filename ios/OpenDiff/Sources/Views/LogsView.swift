@@ -37,14 +37,14 @@ struct LogsView: View {
     @State private var editingServiceRecord: ServiceRecordSheetItem?
     @State private var editingOdometerEntry: OdometerEntrySheetItem?
 
-    private var filteredServiceRecords: [ServiceRecord] {
+    private func filteredServiceRows(from prepared: PreparedVehicleState) -> [PreparedServiceRow] {
         switch serviceFilter {
         case .all:
-            return store.serviceRecords
+            return prepared.serviceRows
         case .service:
-            return store.serviceRecords.filter { $0.kind == .service }
+            return prepared.serviceOnlyRows
         case .repairs:
-            return store.serviceRecords.filter { $0.kind == .repair }
+            return prepared.repairOnlyRows
         }
     }
 
@@ -62,7 +62,7 @@ struct LogsView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if store.selectedVehicle != nil {
+                if let prepared = store.preparedVehicleState {
                     VStack(spacing: 0) {
                         Picker("Log Type", selection: $mode) {
                             ForEach(LogMode.allCases) { item in
@@ -85,11 +85,11 @@ struct LogsView: View {
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                                 .lineLimit(1)
-                                            Text(store.currentOdometer.map(Formatting.odometer) ?? "Not recorded")
+                                            Text(prepared.currentOdometerText ?? "Not recorded")
                                                 .font(.headline)
                                                 .lineLimit(1)
                                                 .openDiffNumeric()
-                                                .animation(.snappy, value: store.currentOdometer)
+                                                .animation(.snappy, value: prepared.currentOdometerText)
                                         }
 
                                         Spacer()
@@ -107,9 +107,9 @@ struct LogsView: View {
 
                             switch mode {
                             case .service:
-                                serviceSection
+                                serviceSection(prepared: prepared)
                             case .odometer:
-                                odometerSection
+                                odometerSection(prepared: prepared)
                             }
                         }
                         .listStyle(.insetGrouped)
@@ -193,15 +193,16 @@ struct LogsView: View {
     }
 
     @ViewBuilder
-    private var serviceSection: some View {
+    private func serviceSection(prepared: PreparedVehicleState) -> some View {
+        let rows = filteredServiceRows(from: prepared)
         Section(serviceSectionTitle) {
-            if store.serviceRecords.isEmpty {
+            if prepared.serviceRows.isEmpty {
                 ContentUnavailableView(
                     "No Service or Repair Records",
                     systemImage: "wrench",
                     description: Text("Tap + to log maintenance, repairs, or inspections.")
                 )
-            } else if filteredServiceRecords.isEmpty {
+            } else if rows.isEmpty {
                 ContentUnavailableView {
                     Label("No \(serviceFilter.rawValue) Records", systemImage: "line.3.horizontal.decrease.circle")
                 } description: {
@@ -214,33 +215,35 @@ struct LogsView: View {
                     .buttonStyle(.borderedProminent)
                 }
             } else {
-                ForEach(filteredServiceRecords, id: \.id) { record in
+                ForEach(rows) { row in
                     Button {
-                        editingServiceRecord = ServiceRecordSheetItem(record: record)
+                        if let record = store.serviceRecord(id: row.id) {
+                            editingServiceRecord = ServiceRecordSheetItem(record: record)
+                        }
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
-                                Text(record.description)
+                                Text(row.descriptionText)
                                     .font(.headline)
                                     .lineLimit(1)
                                 Spacer()
-                                Text(Formatting.cents(record.costCents))
+                                Text(row.costText)
                                     .font(.subheadline.weight(.semibold))
                                     .lineLimit(1)
                                     .openDiffNumeric()
                             }
 
                             HStack(spacing: 6) {
-                                Image(systemName: record.kind == .repair ? "wrench.and.screwdriver" : "wrench")
+                                Image(systemName: row.kindSystemImage)
                                     .font(.caption)
-                                Text("\(Formatting.serviceKindTitle(record.kind)) · \(record.date)")
+                                Text(row.metadataDateText)
                                     .lineLimit(1)
                                     .openDiffNumeric()
                                 Text("·")
-                                Text(Formatting.odometer(record.odometer))
+                                Text(row.odometerText)
                                     .lineLimit(1)
                                     .openDiffNumeric()
-                                if let category = record.category, !category.isEmpty {
+                                if let category = row.categoryText {
                                     Text("· \(category)")
                                         .lineLimit(1)
                                 }
@@ -248,7 +251,7 @@ struct LogsView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
 
-                            if let notes = record.notes, !notes.isEmpty {
+                            if let notes = row.notes {
                                 Text(notes)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -262,14 +265,16 @@ struct LogsView: View {
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             Task {
-                                await store.deleteServiceRecord(id: record.id)
+                                await store.deleteServiceRecord(id: row.id)
                             }
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
 
                         Button {
-                            editingServiceRecord = ServiceRecordSheetItem(record: record)
+                            if let record = store.serviceRecord(id: row.id) {
+                                editingServiceRecord = ServiceRecordSheetItem(record: record)
+                            }
                         } label: {
                             Label("Edit", systemImage: "pencil")
                         }
@@ -277,14 +282,16 @@ struct LogsView: View {
                     }
                     .contextMenu {
                         Button {
-                            editingServiceRecord = ServiceRecordSheetItem(record: record)
+                            if let record = store.serviceRecord(id: row.id) {
+                                editingServiceRecord = ServiceRecordSheetItem(record: record)
+                            }
                         } label: {
                             Label("Edit Record", systemImage: "pencil")
                         }
 
                         Button(role: .destructive) {
                             Task {
-                                await store.deleteServiceRecord(id: record.id)
+                                await store.deleteServiceRecord(id: row.id)
                             }
                         } label: {
                             Label("Delete", systemImage: "trash")
@@ -296,34 +303,36 @@ struct LogsView: View {
     }
 
     @ViewBuilder
-    private var odometerSection: some View {
+    private func odometerSection(prepared: PreparedVehicleState) -> some View {
         Section("Odometer Log") {
-            if store.odometerEntries.isEmpty {
+            if prepared.odometerRows.isEmpty {
                 ContentUnavailableView(
                     "No Odometer Readings",
                     systemImage: "gauge",
                     description: Text("Tap the odometer row above or + to log a standalone odometer reading.")
                 )
             } else {
-                ForEach(store.odometerEntries, id: \.id) { entry in
+                ForEach(prepared.odometerRows) { row in
                     Button {
-                        editingOdometerEntry = OdometerEntrySheetItem(entry: entry)
+                        if let entry = store.odometerEntry(id: row.id) {
+                            editingOdometerEntry = OdometerEntrySheetItem(entry: entry)
+                        }
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
-                                Text(Formatting.odometer(entry.odometer))
+                                Text(row.odometerText)
                                     .font(.headline)
                                     .lineLimit(1)
                                     .openDiffNumeric()
                                 Spacer()
-                                Text(entry.date)
+                                Text(row.dateText)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                     .openDiffNumeric()
                             }
 
-                            if let notes = entry.notes, !notes.isEmpty {
+                            if let notes = row.notes {
                                 Text(notes)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -337,14 +346,16 @@ struct LogsView: View {
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             Task {
-                                await store.deleteOdometerEntry(id: entry.id)
+                                await store.deleteOdometerEntry(id: row.id)
                             }
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
 
                         Button {
-                            editingOdometerEntry = OdometerEntrySheetItem(entry: entry)
+                            if let entry = store.odometerEntry(id: row.id) {
+                                editingOdometerEntry = OdometerEntrySheetItem(entry: entry)
+                            }
                         } label: {
                             Label("Edit", systemImage: "pencil")
                         }
@@ -352,14 +363,16 @@ struct LogsView: View {
                     }
                     .contextMenu {
                         Button {
-                            editingOdometerEntry = OdometerEntrySheetItem(entry: entry)
+                            if let entry = store.odometerEntry(id: row.id) {
+                                editingOdometerEntry = OdometerEntrySheetItem(entry: entry)
+                            }
                         } label: {
                             Label("Edit Reading", systemImage: "pencil")
                         }
 
                         Button(role: .destructive) {
                             Task {
-                                await store.deleteOdometerEntry(id: entry.id)
+                                await store.deleteOdometerEntry(id: row.id)
                             }
                         } label: {
                             Label("Delete", systemImage: "trash")

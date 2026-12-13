@@ -14,32 +14,26 @@ struct ModsView: View {
     @State private var isShowingAddMod = false
     @State private var editingMod: ModificationSheetItem?
 
-    private var filteredModifications: [Modification] {
+    private func filteredModRows(from prepared: PreparedVehicleState) -> [PreparedModRow] {
         guard let selectedCategory else {
-            return store.modifications
+            return prepared.modRows
         }
-        return store.modifications.filter { $0.category == selectedCategory }
-    }
-
-    private func linkedEvaluation(for modification: Modification) -> MaintenanceEvaluation? {
-        guard let ruleId = modification.maintenanceRuleId else {
-            return nil
-        }
-        return store.maintenanceEvaluations.first { $0.rule.id == ruleId }
+        return prepared.modRowsByCategory[selectedCategory] ?? []
     }
 
     var body: some View {
         NavigationStack {
             Group {
-                if let vehicle = store.selectedVehicle {
+                if store.selectedVehicle != nil,
+                   let prepared = store.preparedVehicleState {
                     List {
-                        buildSummarySection(vehicle: vehicle)
+                        buildSummarySection(prepared)
 
-                        if let summary = store.buildCostSummary, !summary.byCategory.isEmpty {
-                            categoryBreakdownSection(summary: summary)
+                        if !prepared.buildCategoryRows.isEmpty {
+                            categoryBreakdownSection(categories: prepared.buildCategoryRows)
                         }
 
-                        modificationsListSection
+                        modificationsListSection(prepared: prepared)
                     }
                     .listStyle(.insetGrouped)
                 } else {
@@ -57,9 +51,9 @@ struct ModsView: View {
             .onChange(of: store.selectedVehicleId) {
                 selectedCategory = nil
             }
-            .onChange(of: store.buildCostSummary) {
+            .onChange(of: store.preparedVehicleState?.buildCategoryRows) { _, categories in
                 if let activeCategory = selectedCategory {
-                    let exists = store.buildCostSummary?.byCategory.contains { $0.category == activeCategory } ?? false
+                    let exists = categories?.contains { $0.category == activeCategory } ?? false
                     if !exists {
                         selectedCategory = nil
                     }
@@ -95,39 +89,33 @@ struct ModsView: View {
     }
 
     @ViewBuilder
-    private func buildSummarySection(vehicle: Vehicle) -> some View {
+    private func buildSummarySection(_ prepared: PreparedVehicleState) -> some View {
         Section("Build Summary") {
-            let summary = store.buildCostSummary ?? BuildCostSummary(
-                totalCostCents: 0,
-                modCount: 0,
-                byCategory: []
-            )
-
             LabeledContent("Vehicle") {
-                Text(Formatting.vehicleTitle(vehicle))
+                Text(prepared.vehicleTitle)
                     .lineLimit(1)
             }
 
             LabeledContent("Modifications") {
-                Text("\(summary.modCount)")
+                Text(prepared.buildModCountText)
                     .lineLimit(1)
                     .openDiffNumeric()
-                    .animation(.snappy, value: summary.modCount)
+                    .animation(.snappy, value: prepared.buildModCountText)
             }
 
             LabeledContent("Total Build Spend") {
-                Text(Formatting.cents(summary.totalCostCents))
+                Text(prepared.totalBuildCostText)
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .openDiffNumeric()
-                    .animation(.snappy, value: summary.totalCostCents)
+                    .animation(.snappy, value: prepared.totalBuildCostText)
             }
         }
     }
 
     @ViewBuilder
-    private func categoryBreakdownSection(summary: BuildCostSummary) -> some View {
+    private func categoryBreakdownSection(categories: [PreparedBuildCategoryRow]) -> some View {
         Section {
             if selectedCategory != nil {
                 Button {
@@ -147,7 +135,7 @@ struct ModsView: View {
                 }
             }
 
-            ForEach(summary.byCategory, id: \.category) { item in
+            ForEach(categories) { item in
                 let isSelected = selectedCategory == item.category
                 Button {
                     OpenDiffHaptics.selection()
@@ -165,14 +153,14 @@ struct ModsView: View {
                                         .foregroundStyle(.blue)
                                 }
                             }
-                            Text("\(item.modCount) part\(item.modCount == 1 ? "" : "s")")
+                            Text(item.partCountText)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .openDiffNumeric()
                         }
                         Spacer()
-                        Text(Formatting.cents(item.totalCostCents))
+                        Text(item.totalCostText)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                             .openDiffNumeric()
@@ -189,38 +177,40 @@ struct ModsView: View {
     }
 
     @ViewBuilder
-    private var modificationsListSection: some View {
+    private func modificationsListSection(prepared: PreparedVehicleState) -> some View {
+        let rows = filteredModRows(from: prepared)
         let headerTitle = selectedCategory.map { "Build Log (\($0))" } ?? "Build Log"
         Section(headerTitle) {
-            if filteredModifications.isEmpty {
+            if rows.isEmpty {
                 ContentUnavailableView(
                     "No Modifications",
                     systemImage: "gearshape.2",
                     description: Text("Tap + to log aftermarket parts, upgrades, and build costs.")
                 )
             } else {
-                ForEach(filteredModifications, id: \.id) { mod in
+                ForEach(rows) { row in
                     Button {
-                        editingMod = ModificationSheetItem(modification: mod)
+                        if let mod = store.modification(id: row.id) {
+                            editingMod = ModificationSheetItem(modification: mod)
+                        }
                     } label: {
-                        ModificationRow(
-                            modification: mod,
-                            linkedEvaluation: linkedEvaluation(for: mod)
-                        )
-                        .contentShape(Rectangle())
+                        ModificationRow(row: row)
+                            .contentShape(Rectangle())
                     }
                     .tint(.primary)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             Task {
-                                await store.deleteModification(id: mod.id)
+                                await store.deleteModification(id: row.id)
                             }
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
 
                         Button {
-                            editingMod = ModificationSheetItem(modification: mod)
+                            if let mod = store.modification(id: row.id) {
+                                editingMod = ModificationSheetItem(modification: mod)
+                            }
                         } label: {
                             Label("Edit", systemImage: "pencil")
                         }
@@ -228,14 +218,16 @@ struct ModsView: View {
                     }
                     .contextMenu {
                         Button {
-                            editingMod = ModificationSheetItem(modification: mod)
+                            if let mod = store.modification(id: row.id) {
+                                editingMod = ModificationSheetItem(modification: mod)
+                            }
                         } label: {
                             Label("Edit Modification", systemImage: "pencil")
                         }
 
                         Button(role: .destructive) {
                             Task {
-                                await store.deleteModification(id: mod.id)
+                                await store.deleteModification(id: row.id)
                             }
                         } label: {
                             Label("Delete", systemImage: "trash")
@@ -248,40 +240,43 @@ struct ModsView: View {
 }
 
 private struct ModificationRow: View {
-    let modification: Modification
-    let linkedEvaluation: MaintenanceEvaluation?
+    let row: PreparedModRow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(modification.partName)
+                Text(row.partName)
                     .font(.headline)
                     .lineLimit(1)
-                if let linkedEvaluation {
-                    DueStatusBadge(status: linkedEvaluation.status)
+                if let linkedStatus = row.linkedStatus {
+                    DueStatusBadge(
+                        status: linkedStatus,
+                        label: row.linkedStatusLabel,
+                        systemImage: row.linkedStatusSystemImage
+                    )
                 }
                 Spacer()
-                Text(Formatting.cents(modification.costCents))
+                Text(row.costText)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                     .openDiffNumeric()
             }
 
             HStack(spacing: 10) {
-                if let brand = modification.brand, !brand.isEmpty {
+                if let brand = row.brand {
                     Text(brand)
                         .fontWeight(.medium)
                         .lineLimit(1)
                 }
 
-                StatusPill(text: modification.category, color: .secondary)
+                StatusPill(text: row.category, color: .secondary)
 
-                Text(modification.installDate)
+                Text(row.installDateText)
                     .lineLimit(1)
                     .openDiffNumeric()
 
-                if let installOdometer = modification.installOdometer {
-                    Text(Formatting.odometer(installOdometer))
+                if let installOdometerText = row.installOdometerText {
+                    Text(installOdometerText)
                         .lineLimit(1)
                         .openDiffNumeric()
                 }
@@ -289,9 +284,9 @@ private struct ModificationRow: View {
             .font(.caption)
             .foregroundStyle(.secondary)
 
-            if let linkedEvaluation {
+            if let linkedRuleName = row.linkedRuleName {
                 Label(
-                    "Reminder: \(linkedEvaluation.rule.name)",
+                    "Reminder: \(linkedRuleName)",
                     systemImage: "wrench.and.screwdriver"
                 )
                 .font(.caption)
@@ -299,7 +294,7 @@ private struct ModificationRow: View {
                 .lineLimit(1)
             }
 
-            if let notes = modification.notes, !notes.isEmpty {
+            if let notes = row.notes {
                 Text(notes)
                     .font(.caption)
                     .foregroundStyle(.secondary)

@@ -16,13 +16,12 @@ struct FuelView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if store.selectedVehicle != nil {
+                if store.selectedVehicle != nil,
+                   let prepared = store.preparedVehicleState {
                     List {
-                        if let stats = store.fuelEconomyStats {
-                            economySummarySection(stats)
-                            segmentsSection(stats.segments)
-                        }
-                        entriesSection
+                        economySummarySection(prepared)
+                        segmentsSection(prepared.fuelSegmentRows)
+                        entriesSection(prepared.fuelRows)
                     }
                     .listStyle(.insetGrouped)
                 } else {
@@ -67,82 +66,74 @@ struct FuelView: View {
     }
 
     @ViewBuilder
-    private func economySummarySection(_ stats: FuelEconomyStats) -> some View {
+    private func economySummarySection(_ prepared: PreparedVehicleState) -> some View {
         Section("Overall Economy") {
             LabeledContent("Average Economy") {
-                Text(
-                    stats.overallEconomyHundredths.map {
-                        "\(Formatting.economyHundredths($0)) MPG"
-                    } ?? "--"
-                )
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .openDiffNumeric()
-                .animation(.snappy, value: stats.overallEconomyHundredths)
+                Text(prepared.overallEconomyText)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .openDiffNumeric()
+                    .animation(.snappy, value: prepared.overallEconomyText)
             }
 
             LabeledContent("Total Fuel") {
-                Text("\(Formatting.milliunits(stats.totalFuelMilliunits)) gal")
+                Text(prepared.totalFuelText)
                     .lineLimit(1)
                     .openDiffNumeric()
-                    .animation(.snappy, value: stats.totalFuelMilliunits)
+                    .animation(.snappy, value: prepared.totalFuelText)
             }
 
             LabeledContent("Tracked Distance") {
-                Text(Formatting.odometer(stats.trackedDistance))
+                Text(prepared.trackedDistanceText)
                     .lineLimit(1)
                     .openDiffNumeric()
-                    .animation(.snappy, value: stats.trackedDistance)
+                    .animation(.snappy, value: prepared.trackedDistanceText)
             }
 
             LabeledContent("Total Spend") {
-                Text(Formatting.cents(stats.totalCostCents))
+                Text(prepared.totalFuelCostText)
                     .lineLimit(1)
                     .openDiffNumeric()
-                    .animation(.snappy, value: stats.totalCostCents)
+                    .animation(.snappy, value: prepared.totalFuelCostText)
             }
 
             LabeledContent("Fill-Ups") {
-                Text("\(stats.entryCount)")
+                Text(prepared.fuelFillCountText)
                     .lineLimit(1)
                     .openDiffNumeric()
-                    .animation(.snappy, value: stats.entryCount)
+                    .animation(.snappy, value: prepared.fuelFillCountText)
             }
         }
     }
 
     @ViewBuilder
-    private func segmentsSection(_ segments: [FuelSegment]) -> some View {
+    private func segmentsSection(_ segments: [PreparedFuelSegmentRow]) -> some View {
         if !segments.isEmpty {
             Section("Full-to-Full Segments") {
-                ForEach(Array(segments.reversed().enumerated()), id: \.offset) { _, segment in
+                ForEach(segments) { segment in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
-                            Text("\(segment.startDate) → \(segment.endDate)")
+                            Text(segment.dateRangeText)
                                 .font(.subheadline.weight(.medium))
                                 .lineLimit(1)
                                 .openDiffNumeric()
                             Spacer()
-                            Text(
-                                segment.economyHundredths.map {
-                                    "\(Formatting.economyHundredths($0)) MPG"
-                                } ?? "--"
-                            )
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                            .openDiffNumeric()
+                            Text(segment.economyText)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .openDiffNumeric()
                         }
 
                         HStack(spacing: 12) {
-                            Text(Formatting.odometer(segment.distance))
+                            Text(segment.distanceText)
                                 .lineLimit(1)
-                            Text("\(Formatting.milliunits(segment.fuelMilliunits)) gal")
+                            Text(segment.volumeText)
                                 .lineLimit(1)
-                            Text(Formatting.cents(segment.costCents))
+                            Text(segment.costText)
                                 .lineLimit(1)
-                            if segment.fillCount > 1 {
-                                Text("\(segment.fillCount) fills")
+                            if let fillCountText = segment.fillCountText {
+                                Text(fillCountText)
                                     .lineLimit(1)
                             }
                         }
@@ -157,44 +148,43 @@ struct FuelView: View {
     }
 
     @ViewBuilder
-    private var entriesSection: some View {
+    private func entriesSection(_ rows: [PreparedFuelRow]) -> some View {
         Section("Fuel Log") {
-            if store.fuelEntries.isEmpty {
+            if rows.isEmpty {
                 ContentUnavailableView(
                     "No Fuel Entries",
                     systemImage: "fuelpump",
                     description: Text("Tap + to log a fill-up or import LubeLogger gas records.")
                 )
             } else {
-                ForEach(store.fuelEntries, id: \.id) { entry in
+                ForEach(rows) { row in
                     Button {
-                        editingFuelEntry = FuelEntrySheetItem(entry: entry)
+                        if let entry = store.fuelEntry(id: row.id) {
+                            editingFuelEntry = FuelEntrySheetItem(entry: entry)
+                        }
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
-                                Text(entry.date)
+                                Text(row.dateText)
                                     .font(.headline)
                                     .lineLimit(1)
                                     .openDiffNumeric()
                                 Spacer()
-                                Text(Formatting.cents(entry.costCents))
+                                Text(row.costText)
                                     .font(.subheadline.weight(.semibold))
                                     .lineLimit(1)
                                     .openDiffNumeric()
                             }
 
                             HStack(spacing: 12) {
-                                if let odometer = entry.odometer {
-                                    Text(Formatting.odometer(odometer))
+                                if let odometerText = row.odometerText {
+                                    Text(odometerText)
                                         .lineLimit(1)
                                 }
-                                Text("\(Formatting.milliunits(entry.fuelMilliunits)) gal")
+                                Text(row.volumeText)
                                     .lineLimit(1)
-                                if let unitPriceDisplay = Formatting.effectiveUnitPriceDisplay(
-                                    totalCostCents: entry.costCents,
-                                    volumeMilliunits: entry.fuelMilliunits
-                                ) {
-                                    Text(unitPriceDisplay)
+                                if let unitPriceText = row.unitPriceText {
+                                    Text(unitPriceText)
                                         .lineLimit(1)
                                 }
                             }
@@ -202,15 +192,15 @@ struct FuelView: View {
                             .foregroundStyle(.secondary)
                             .openDiffNumeric()
 
-                            if !entry.isFullTank || entry.missedFillUp || !(entry.notes ?? "").isEmpty {
+                            if row.isPartial || row.missedFillUp || row.notes != nil {
                                 HStack(spacing: 8) {
-                                    if !entry.isFullTank {
+                                    if row.isPartial {
                                         StatusPill(text: "Partial", color: .orange)
                                     }
-                                    if entry.missedFillUp {
+                                    if row.missedFillUp {
                                         StatusPill(text: "Missed Fill-Up", color: .red)
                                     }
-                                    if let notes = entry.notes, !notes.isEmpty {
+                                    if let notes = row.notes {
                                         Text(notes)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
@@ -226,14 +216,16 @@ struct FuelView: View {
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             Task {
-                                await store.deleteFuelEntry(id: entry.id)
+                                await store.deleteFuelEntry(id: row.id)
                             }
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
 
                         Button {
-                            editingFuelEntry = FuelEntrySheetItem(entry: entry)
+                            if let entry = store.fuelEntry(id: row.id) {
+                                editingFuelEntry = FuelEntrySheetItem(entry: entry)
+                            }
                         } label: {
                             Label("Edit", systemImage: "pencil")
                         }
@@ -241,14 +233,16 @@ struct FuelView: View {
                     }
                     .contextMenu {
                         Button {
-                            editingFuelEntry = FuelEntrySheetItem(entry: entry)
+                            if let entry = store.fuelEntry(id: row.id) {
+                                editingFuelEntry = FuelEntrySheetItem(entry: entry)
+                            }
                         } label: {
                             Label("Edit Fill-Up", systemImage: "pencil")
                         }
 
                         Button(role: .destructive) {
                             Task {
-                                await store.deleteFuelEntry(id: entry.id)
+                                await store.deleteFuelEntry(id: row.id)
                             }
                         } label: {
                             Label("Delete", systemImage: "trash")

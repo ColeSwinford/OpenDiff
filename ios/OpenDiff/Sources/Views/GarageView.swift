@@ -73,51 +73,33 @@ struct GarageView: View {
         }
     }
 
-    private func vehicleSubtitle(for vehicle: Vehicle, isSelected: Bool) -> String {
-        var parts: [String] = []
-        if isSelected, let currentOdometer = store.currentOdometer {
-            parts.append(Formatting.odometer(currentOdometer))
-        }
-        if let plate = vehicle.licensePlate, !plate.isEmpty {
-            parts.append(plate)
-        }
-        if parts.isEmpty {
-            if vehicle.year == nil {
-                return "Equipment"
-            }
-            return isSelected ? "Active" : "Tap to select"
-        }
-        return parts.joined(separator: " · ")
-    }
-
     @ViewBuilder
     private var vehiclesSection: some View {
         Section("Vehicles & Equipment") {
-            if store.vehicles.isEmpty {
+            if store.preparedGarageVehicles.isEmpty {
                 ContentUnavailableView(
                     "No Vehicles Yet",
                     systemImage: "car",
                     description: Text("Add a car, truck, or equipment like a mower to start tracking.")
                 )
             } else {
-                ForEach(store.vehicles, id: \.id) { vehicle in
-                    let isSelected = vehicle.id == store.selectedVehicleId
+                ForEach(store.preparedGarageVehicles) { row in
                     HStack(spacing: 12) {
                         HStack(spacing: 12) {
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            Image(systemName: row.isSelected ? "checkmark.circle.fill" : "circle")
                                 .font(.title3)
-                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.45))
+                                .foregroundStyle(row.isSelected ? Color.accentColor : Color.secondary.opacity(0.45))
                                 .frame(width: 22)
 
-                            VehicleAvatarView(icon: vehicle.icon, colorHex: vehicle.colorHex, size: 42)
+                            VehicleAvatarView(icon: row.icon, colorHex: row.colorHex, size: 42)
 
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(Formatting.vehicleTitle(vehicle))
+                                Text(row.title)
                                     .font(.headline)
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
 
-                                Text(vehicleSubtitle(for: vehicle, isSelected: isSelected))
+                                Text(row.subtitle)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -129,18 +111,16 @@ struct GarageView: View {
                         .onTapGesture {
                             OpenDiffHaptics.selection()
                             Task {
-                                await store.selectVehicle(vehicle.id)
+                                await store.selectVehicle(row.id)
                             }
                         }
-                        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
-                        .accessibilityLabel(
-                            isSelected
-                                ? "\(Formatting.vehicleTitle(vehicle)), Active Vehicle"
-                                : "Select \(Formatting.vehicleTitle(vehicle))"
-                        )
+                        .accessibilityAddTraits(row.isSelected ? [.isButton, .isSelected] : [.isButton])
+                        .accessibilityLabel(row.accessibilitySelectLabel)
 
                         Button {
-                            editingVehicle = VehicleSheetItem(vehicle: vehicle)
+                            if let vehicle = store.vehicle(id: row.id) {
+                                editingVehicle = VehicleSheetItem(vehicle: vehicle)
+                            }
                         } label: {
                             Image(systemName: "pencil")
                                 .font(.subheadline)
@@ -149,31 +129,33 @@ struct GarageView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("Edit \(Formatting.vehicleTitle(vehicle))")
+                        .accessibilityLabel(row.accessibilityEditLabel)
                     }
                     .padding(.vertical, 2)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             Task {
-                                await store.deleteVehicle(id: vehicle.id)
+                                await store.deleteVehicle(id: row.id)
                             }
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
 
                         Button {
-                            editingVehicle = VehicleSheetItem(vehicle: vehicle)
+                            if let vehicle = store.vehicle(id: row.id) {
+                                editingVehicle = VehicleSheetItem(vehicle: vehicle)
+                            }
                         } label: {
                             Label("Edit", systemImage: "pencil")
                         }
                         .tint(.blue)
                     }
                     .contextMenu {
-                        if !isSelected {
+                        if !row.isSelected {
                             Button {
                                 OpenDiffHaptics.selection()
                                 Task {
-                                    await store.selectVehicle(vehicle.id)
+                                    await store.selectVehicle(row.id)
                                 }
                             } label: {
                                 Label("Select Vehicle", systemImage: "checkmark.circle")
@@ -181,14 +163,16 @@ struct GarageView: View {
                         }
 
                         Button {
-                            editingVehicle = VehicleSheetItem(vehicle: vehicle)
+                            if let vehicle = store.vehicle(id: row.id) {
+                                editingVehicle = VehicleSheetItem(vehicle: vehicle)
+                            }
                         } label: {
                             Label("Edit Vehicle", systemImage: "pencil")
                         }
 
                         Button(role: .destructive) {
                             Task {
-                                await store.deleteVehicle(id: vehicle.id)
+                                await store.deleteVehicle(id: row.id)
                             }
                         } label: {
                             Label("Delete", systemImage: "trash")
@@ -202,12 +186,12 @@ struct GarageView: View {
     @ViewBuilder
     private var importSection: some View {
         Section("Import & Restore") {
-            if let vehicle = store.selectedVehicle {
+            if let prepared = store.preparedVehicleState {
                 Button {
                     isShowingCsvImporter = true
                 } label: {
                     Label(
-                        "Import CSV for \(Formatting.vehicleTitle(vehicle))",
+                        prepared.importCsvTitle,
                         systemImage: "square.and.arrow.down"
                     )
                     .lineLimit(1)
@@ -226,9 +210,10 @@ struct GarageView: View {
             }
             .disabled(isImportingJson)
 
-            if let summary = store.lastImportSummary {
+            if let summary = store.lastImportSummary,
+               let summaryTitle = store.lastImportSummaryTitle {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Last CSV Import: \(Formatting.importKindTitle(summary.kind))")
+                    Text(summaryTitle)
                         .font(.subheadline.weight(.medium))
                     Text("Imported \(summary.importedCount), skipped \(summary.skippedDuplicates) duplicate(s).")
                         .font(.caption)
@@ -261,7 +246,7 @@ struct GarageView: View {
     @ViewBuilder
     private var exportSection: some View {
         Section("Build & Service Sheet Export") {
-            if let vehicle = store.selectedVehicle {
+            if let prepared = store.preparedVehicleState {
                 Button {
                     isShowingExportSheet = true
                 } label: {
@@ -271,7 +256,7 @@ struct GarageView: View {
                     )
                 }
 
-                Text("Export PDF, Markdown, JSON backup, Unified CSV, or LubeLogger CSV bundle for \(Formatting.vehicleTitle(vehicle)).")
+                Text(prepared.exportSheetDescription)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
