@@ -48,6 +48,7 @@ struct BaselineMaintenanceDraft: Identifiable, Hashable {
     var lastCompletedOdometer: Int64?
     var lastCompletedDate: String
     var notificationsEnabled: Bool
+    var countdownDisplay: CountdownDisplay = .both
 
     static func defaults(anchorDate: String = todayIsoDate()) -> [BaselineMaintenanceDraft] {
         [
@@ -290,7 +291,8 @@ final class OpenDiffStore: ObservableObject {
                     intervalDays: draft.intervalDays,
                     lastCompletedOdometer: draft.lastCompletedOdometer,
                     lastCompletedDate: draft.lastCompletedDate,
-                    notificationsEnabled: draft.notificationsEnabled
+                    notificationsEnabled: draft.notificationsEnabled,
+                    countdownDisplay: draft.countdownDisplay
                 )
             }
 

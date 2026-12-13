@@ -545,6 +545,7 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
 
     private let draftId: String
     private let isEnabled: Bool
+    private let countdownDisplay: CountdownDisplay
     private let defaultVehicleOdometer: Int64?
     private let onSave: (BaselineMaintenanceDraft) -> Void
 
@@ -570,6 +571,7 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
     ) {
         self.draftId = draft.id
         self.isEnabled = draft.isEnabled
+        self.countdownDisplay = draft.countdownDisplay
         self.defaultVehicleOdometer = defaultVehicleOdometer
         self.onSave = onSave
         _title = State(initialValue: draft.title)
@@ -810,7 +812,8 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
             intervalDays: parsedDays,
             lastCompletedOdometer: parsedLastOdom,
             lastCompletedDate: trimmedDate,
-            notificationsEnabled: notificationsEnabled
+            notificationsEnabled: notificationsEnabled,
+            countdownDisplay: countdownDisplay
         )
         OpenDiffHaptics.success()
         onSave(updated)

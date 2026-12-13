@@ -1635,6 +1635,85 @@ final class OpenDiffClientTests: XCTestCase {
         XCTAssertEqual(zeroMileVehicle.snapshot.activeSnapshot?.odometerEntries.first?.odometer, 0)
         _ = try await worker.deleteVehicle(id: zeroMileVehicle.value.id, referenceDate: "2026-05-15")
 
+        // (c) End-to-end AddVehicleSetupForm simulation: parse "50,000", "0", and "",
+        // seed vehicle + 3 enabled starter rules via createVehicleWithOnboardingSetup,
+        // build PreparedVehicleState, and assert every mileage-based row renders both miles and days countdowns.
+        XCTAssertEqual(Formatting.parseOdometer("50,000"), 50_000)
+        XCTAssertEqual(Formatting.parseOdometer("0"), 0)
+        XCTAssertNil(Formatting.parseOdometer("   "))
+
+        let parsedInitialOdometer = try XCTUnwrap(Formatting.parseOdometer("50,000"))
+        let onboardingSetup = try await worker.createVehicleWithOnboardingSetup(
+            NewVehicle(
+                year: 2024,
+                make: "Subaru",
+                model: "WRX",
+                licensePlate: "ONBOARD-1",
+                vin: nil,
+                notes: nil,
+                icon: OpenDiffClient.defaultVehicleIcon,
+                colorHex: OpenDiffClient.defaultVehicleColorHex
+            ),
+            initialOdometer: parsedInitialOdometer,
+            anchorDate: "2026-05-15",
+            baselineRules: [
+                OnboardingBaselineRuleSeed(
+                    title: "Engine Oil & Filter",
+                    description: "Engine oil and filter replacement",
+                    intervalMiles: 5_000,
+                    intervalDays: 180,
+                    lastCompletedOdometer: nil,
+                    lastCompletedDate: "2026-05-15",
+                    notificationsEnabled: true,
+                    countdownDisplay: .both
+                ),
+                OnboardingBaselineRuleSeed(
+                    title: "Tire Rotation",
+                    description: "Rotate tires and inspect tread depth",
+                    intervalMiles: 6_000,
+                    intervalDays: 180,
+                    lastCompletedOdometer: nil,
+                    lastCompletedDate: "2026-05-15",
+                    notificationsEnabled: true,
+                    countdownDisplay: .both
+                ),
+                OnboardingBaselineRuleSeed(
+                    title: "Brake Fluid",
+                    description: "Hydraulic brake fluid flush",
+                    intervalMiles: 30_000,
+                    intervalDays: 730,
+                    lastCompletedOdometer: nil,
+                    lastCompletedDate: "2026-05-15",
+                    notificationsEnabled: true,
+                    countdownDisplay: .both
+                ),
+            ]
+        )
+        let onboardingSnapshot = try XCTUnwrap(onboardingSetup.snapshot.activeSnapshot)
+        let onboardingPrepared = try XCTUnwrap(onboardingSetup.preparedVehicleState)
+        XCTAssertEqual(onboardingSnapshot.currentOdometer, 50_000)
+        XCTAssertEqual(onboardingPrepared.currentOdometerText, "50,000 mi")
+        XCTAssertEqual(onboardingPrepared.maintenanceRows.count, 3)
+        XCTAssertEqual(onboardingPrepared.upcomingMaintenanceRows.count, 3)
+
+        let expectedMilesCountdowns = [
+            "Engine Oil & Filter": "5,000 mi left",
+            "Tire Rotation": "6,000 mi left",
+            "Brake Fluid": "30,000 mi left",
+        ]
+        let expectedDaysCountdowns = [
+            "Engine Oil & Filter": "180d left",
+            "Tire Rotation": "180d left",
+            "Brake Fluid": "730d left",
+        ]
+        for row in onboardingPrepared.maintenanceRows {
+            XCTAssertEqual(row.odometerCountdownText, expectedMilesCountdowns[row.title])
+            XCTAssertEqual(row.daysCountdownText, expectedDaysCountdowns[row.title])
+            XCTAssertNotNil(row.dueOdometerText)
+            XCTAssertNotNil(row.dueDateText)
+        }
+        _ = try await worker.deleteVehicle(id: onboardingSetup.value.id, referenceDate: "2026-05-15")
+
         // (a) Creating a vehicle with an initial odometer and starter rules produces non-nil odometerRemaining immediately.
         let starterSetup = try await worker.createVehicleWithOnboardingSetup(
             NewVehicle(
