@@ -178,7 +178,7 @@ public struct PreparedFuelRow: Equatable, Sendable, Identifiable {
 public struct PreparedBuildCategoryRow: Equatable, Sendable, Identifiable {
     public let id: String
     public let category: String
-    public let modCount: Int64
+    public let modCount: UInt32
     public let partCountText: String
     public let totalCostText: String
 
