@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{OpenDiffError, Result};
 use crate::export::VehicleExportBundle;
 use crate::models::{
-    NewFuelEntry, NewMaintenanceRule, NewModification, NewOdometerEntry, NewServiceRecord,
-    NewVehicle, ServiceKind, normalize_color_hex, validate_iso_date,
+    CountdownDisplay, NewFuelEntry, NewMaintenanceRule, NewModification, NewOdometerEntry,
+    NewServiceRecord, NewVehicle, ServiceKind, normalize_color_hex, validate_iso_date,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -863,6 +863,7 @@ fn import_rule_rows<R: Read>(
             last_completed_odometer,
             notes,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Both,
         };
         input.validate()?;
 
@@ -892,8 +893,8 @@ fn import_rule_rows<R: Read>(
         } else {
             tx.execute(
                 "INSERT INTO maintenance_rules
-                 (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     input.vehicle_id,
                     input.name,
@@ -903,6 +904,7 @@ fn import_rule_rows<R: Read>(
                     input.last_completed_odometer,
                     input.notes,
                     input.notifications_enabled,
+                    input.countdown_display.as_str(),
                 ],
             )?;
             imported += 1;
@@ -1095,6 +1097,7 @@ pub(crate) fn run_vehicle_json_import(
             last_completed_odometer: rule.last_completed_odometer,
             notes: rule.notes.clone(),
             notifications_enabled: rule.notifications_enabled,
+            countdown_display: rule.countdown_display,
         }
         .validate()?;
     }
@@ -1297,6 +1300,7 @@ pub(crate) fn run_vehicle_json_import(
                    AND interval_odometer IS ?3 AND interval_days IS ?4
                    AND last_completed_date IS ?5 AND last_completed_odometer IS ?6
                    AND notes IS ?7 AND notifications_enabled = ?8
+                   AND countdown_display = ?9
                  ORDER BY id ASC LIMIT 1",
                 params![
                     vehicle_id,
@@ -1307,6 +1311,7 @@ pub(crate) fn run_vehicle_json_import(
                     rule.last_completed_odometer,
                     rule.notes,
                     rule.notifications_enabled,
+                    rule.countdown_display.as_str(),
                 ],
                 |r| r.get(0),
             )
@@ -1317,8 +1322,8 @@ pub(crate) fn run_vehicle_json_import(
         } else {
             tx.execute(
                 "INSERT INTO maintenance_rules
-                 (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     vehicle_id,
                     rule.name,
@@ -1328,6 +1333,7 @@ pub(crate) fn run_vehicle_json_import(
                     rule.last_completed_odometer,
                     rule.notes,
                     rule.notifications_enabled,
+                    rule.countdown_display.as_str(),
                 ],
             )?;
             let new_rule_id = tx.last_insert_rowid();
@@ -1819,6 +1825,7 @@ Date,Odometer,Description,Brand,Category,Cost,Notes
                     interval_miles: Some(30_000),
                     interval_months: None,
                     notes: None,
+                    countdown_display: CountdownDisplay::Miles,
                 }),
             )
             .expect("mod with rule");
@@ -1834,6 +1841,7 @@ Date,Odometer,Description,Brand,Category,Cost,Notes
                 last_completed_odometer: None,
                 notes: None,
                 notifications_enabled: false,
+                countdown_display: CountdownDisplay::Days,
             })
             .expect("muted rule");
 
@@ -1880,11 +1888,13 @@ Date,Odometer,Description,Brand,Category,Cost,Notes
             .find(|r| r.name == "Damper Rebuild")
             .expect("damper rule");
         assert!(restored_damper.notifications_enabled);
+        assert_eq!(restored_damper.countdown_display, CountdownDisplay::Miles);
         let restored_silent = restored_rules
             .iter()
             .find(|r| r.name == "Silent Check")
             .expect("silent rule");
         assert!(!restored_silent.notifications_enabled);
+        assert_eq!(restored_silent.countdown_display, CountdownDisplay::Days);
 
         let restored_mods = target
             .list_modifications(first.vehicle_id)
@@ -1993,6 +2003,72 @@ Date,Odometer,Description,Brand,Category,Cost,Notes
             .expect("fetch restored rules");
         assert_eq!(rules.len(), 1);
         assert!(rules[0].notifications_enabled);
+        assert_eq!(rules[0].countdown_display, CountdownDisplay::Both);
+    }
+
+    #[test]
+    fn json_backup_restore_supports_pre_v8_rules_without_countdown_display() {
+        let mut target = Database::open_in_memory().expect("target db");
+        let pre_v8_json = r##"{
+            "schema_version": 7,
+            "vehicle": {
+                "id": 77,
+                "year": 2021,
+                "make": "Subaru",
+                "model": "Outback",
+                "license_plate": "V7-TEST",
+                "vin": null,
+                "notes": "Pre-v8 backup",
+                "icon": "suv",
+                "color_hex": "#15803D"
+            },
+            "current_odometer": 42000,
+            "service_records": [],
+            "odometer_entries": [],
+            "fuel_entries": [],
+            "fuel_economy_stats": {
+                "entry_count": 0,
+                "total_fuel_milliunits": 0,
+                "total_cost_cents": 0,
+                "tracked_distance": 0,
+                "tracked_fuel_milliunits": 0,
+                "overall_economy_hundredths": null,
+                "segments": []
+            },
+            "maintenance_rules": [
+                {
+                    "id": 21,
+                    "vehicle_id": 77,
+                    "name": "Brake Fluid",
+                    "interval_odometer": 30000,
+                    "interval_days": 730,
+                    "last_completed_date": "2026-01-01",
+                    "last_completed_odometer": 30000,
+                    "notes": "DOT4",
+                    "notifications_enabled": false
+                }
+            ],
+            "modifications": [],
+            "build_cost_summary": {
+                "total_cost_cents": 0,
+                "mod_count": 0,
+                "by_category": []
+            }
+        }"##;
+
+        let summary = target
+            .import_vehicle_json(pre_v8_json)
+            .expect("restore pre-v8 json");
+        assert!(summary.created_vehicle);
+        assert_eq!(summary.imported_maintenance_rules, 1);
+
+        let rules = target
+            .list_maintenance_rules(summary.vehicle_id)
+            .expect("list restored pre-v8 rules");
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].name, "Brake Fluid");
+        assert!(!rules[0].notifications_enabled);
+        assert_eq!(rules[0].countdown_display, CountdownDisplay::Both);
     }
 
     #[test]

@@ -246,11 +246,13 @@ final class OpenDiffClientTests: XCTestCase {
                 lastCompletedDate: "2026-01-01",
                 lastCompletedOdometer: 40_000,
                 notes: nil,
-                notificationsEnabled: true
+                notificationsEnabled: true,
+                countdownDisplay: .miles
             ),
             referenceDate: refDate
         )
         XCTAssertTrue(rule.notificationsEnabled)
+        XCTAssertEqual(rule.countdownDisplay, .miles)
         XCTAssertEqual(client.maintenanceEvaluations.count, 1)
         XCTAssertEqual(client.maintenanceEvaluations[0].status, .dueSoon)
         XCTAssertEqual(client.maintenanceEvaluations[0].odometerRemaining, 300)
@@ -264,11 +266,13 @@ final class OpenDiffClientTests: XCTestCase {
                 lastCompletedDate: "2026-01-01",
                 lastCompletedOdometer: 40_000,
                 notes: "Winter interval",
-                notificationsEnabled: false
+                notificationsEnabled: false,
+                countdownDisplay: .days
             ),
             referenceDate: refDate
         )
         XCTAssertFalse(client.maintenanceEvaluations[0].rule.notificationsEnabled)
+        XCTAssertEqual(client.maintenanceEvaluations[0].rule.countdownDisplay, .days)
         XCTAssertEqual(client.maintenanceEvaluations[0].status, .overdue)
         XCTAssertEqual(client.maintenanceEvaluations[0].odometerRemaining, -200)
 
@@ -553,7 +557,8 @@ final class OpenDiffClientTests: XCTestCase {
                 serviceType: "Brake Fluid Flush",
                 intervalMiles: 5_000,
                 intervalMonths: 12,
-                notes: "Motul RBF600"
+                notes: "Motul RBF600",
+                countdownDisplay: .both
             ),
             referenceDate: refDate
         )
@@ -600,7 +605,8 @@ final class OpenDiffClientTests: XCTestCase {
                     serviceType: nil,
                     intervalMiles: nil,
                     intervalMonths: nil,
-                    notes: nil
+                    notes: nil,
+                    countdownDisplay: .both
                 ),
                 referenceDate: refDate
             )
@@ -879,7 +885,8 @@ final class OpenDiffClientTests: XCTestCase {
                 lastCompletedDate: "2026-02-01",
                 lastCompletedOdometer: 18_500,
                 notes: nil,
-                notificationsEnabled: true
+                notificationsEnabled: true,
+                countdownDisplay: .both
             ),
             referenceDate: refDate
         )
@@ -1019,7 +1026,8 @@ final class OpenDiffClientTests: XCTestCase {
                 lastCompletedDate: "2026-03-01",
                 lastCompletedOdometer: 50_000,
                 notes: nil,
-                notificationsEnabled: true
+                notificationsEnabled: true,
+                countdownDisplay: .miles
             ),
             referenceDate: refDate
         )
@@ -1168,7 +1176,8 @@ final class OpenDiffClientTests: XCTestCase {
                 serviceType: "Exhaust Hanger Check",
                 intervalMiles: 5_000,
                 intervalMonths: 12,
-                notes: nil
+                notes: nil,
+                countdownDisplay: .days
             ),
             referenceDate: refDate
         )
@@ -1276,8 +1285,8 @@ final class OpenDiffClientTests: XCTestCase {
     func testOptionalFuelOdometerAndBezelDollarOcrOverFfi() throws {
         let refDate = "2026-04-15"
         let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
-        XCTAssertEqual(currentSchemaVersion(), 7)
-        XCTAssertEqual(client.pragmaStatus?.userVersion, 7)
+        XCTAssertEqual(currentSchemaVersion(), 8)
+        XCTAssertEqual(client.pragmaStatus?.userVersion, 8)
 
         let car = try client.createVehicle(
             NewVehicle(
@@ -1422,7 +1431,8 @@ final class OpenDiffClientTests: XCTestCase {
                 lastCompletedDate: "2026-01-01",
                 lastCompletedOdometer: 37_000,
                 notes: nil,
-                notificationsEnabled: true
+                notificationsEnabled: true,
+                countdownDisplay: .miles
             ),
             referenceDate: refDate
         )
@@ -1486,7 +1496,7 @@ final class OpenDiffClientTests: XCTestCase {
         let initial = try await worker.loadBootstrapPayload(referenceDate: refDate)
         XCTAssertTrue(initial.snapshot.vehicles.isEmpty)
         XCTAssertNil(initial.snapshot.activeSnapshot)
-        XCTAssertEqual(initial.pragmaStatus?.userVersion, 7)
+        XCTAssertEqual(initial.pragmaStatus?.userVersion, 8)
 
         let setup = try await worker.createVehicleWithOnboardingSetup(
             NewVehicle(
@@ -1509,7 +1519,8 @@ final class OpenDiffClientTests: XCTestCase {
                     intervalDays: 180,
                     lastCompletedOdometer: nil,
                     lastCompletedDate: refDate,
-                    notificationsEnabled: true
+                    notificationsEnabled: true,
+                    countdownDisplay: .miles
                 ),
             ]
         )
@@ -1560,6 +1571,7 @@ final class OpenDiffClientTests: XCTestCase {
         XCTAssertEqual(completedStep.snapshot.activeSnapshot?.serviceRecords.count, 1)
         XCTAssertEqual(completedStep.snapshot.activeSnapshot?.maintenanceStatuses.first?.status, .ok)
         XCTAssertEqual(completedStep.snapshot.activeSnapshot?.maintenanceStatuses.first?.odometerRemaining, 5_000)
+        XCTAssertEqual(completedStep.snapshot.activeSnapshot?.maintenanceStatuses.first?.rule.countdownDisplay, .miles)
 
         let updatedServiceStep = try await worker.updateServiceRecord(
             id: completedStep.value.id,

@@ -14,15 +14,15 @@ use crate::maintenance::{
     evaluate_maintenance_rule_with_thresholds, today_iso_date,
 };
 use crate::models::{
-    AppBootstrapSnapshot, BuildCategoryCost, BuildCostSummary, FuelEntry, MaintenanceRule,
-    Modification, NewFuelEntry, NewLinkedMaintenanceRule, NewMaintenanceRule, NewModification,
-    NewOdometerEntry, NewServiceRecord, NewVehicle, OdometerEntry, ServiceKind, ServiceRecord,
-    UpdateFuelEntry, UpdateMaintenanceRule, UpdateModification, UpdateOdometerEntry,
+    AppBootstrapSnapshot, BuildCategoryCost, BuildCostSummary, CountdownDisplay, FuelEntry,
+    MaintenanceRule, Modification, NewFuelEntry, NewLinkedMaintenanceRule, NewMaintenanceRule,
+    NewModification, NewOdometerEntry, NewServiceRecord, NewVehicle, OdometerEntry, ServiceKind,
+    ServiceRecord, UpdateFuelEntry, UpdateMaintenanceRule, UpdateModification, UpdateOdometerEntry,
     UpdateServiceRecord, UpdateVehicle, Vehicle, VehicleDashboardSnapshot, normalize_color_hex,
     validate_iso_date,
 };
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 7;
+pub const CURRENT_SCHEMA_VERSION: u32 = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PragmaStatus {
@@ -330,6 +330,29 @@ impl Database {
                 )?;
             }
             tx.execute_batch("PRAGMA user_version = 7;")?;
+            tx.commit()?;
+        }
+
+        if version < 8 {
+            let tx = conn.transaction()?;
+            let mut has_countdown_display = false;
+            {
+                let mut stmt = tx.prepare("PRAGMA table_info(maintenance_rules);")?;
+                let columns = stmt.query_map([], |row| row.get::<_, String>(1))?;
+                for col in columns {
+                    if col? == "countdown_display" {
+                        has_countdown_display = true;
+                        break;
+                    }
+                }
+            }
+            if !has_countdown_display {
+                tx.execute_batch(
+                    "ALTER TABLE maintenance_rules
+                        ADD COLUMN countdown_display TEXT NOT NULL DEFAULT 'both';",
+                )?;
+            }
+            tx.execute_batch("PRAGMA user_version = 8;")?;
             tx.commit()?;
         }
 
@@ -799,8 +822,8 @@ impl Database {
         self.ensure_vehicle_exists(input.vehicle_id)?;
         self.conn.execute(
             "INSERT INTO maintenance_rules
-             (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 input.vehicle_id,
                 input.name,
@@ -810,6 +833,7 @@ impl Database {
                 input.last_completed_odometer,
                 input.notes,
                 input.notifications_enabled,
+                input.countdown_display.as_str(),
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -819,7 +843,7 @@ impl Database {
     pub fn get_maintenance_rule(&self, id: i64) -> Result<MaintenanceRule> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, vehicle_id, name, interval_odometer, interval_days,
-                    last_completed_date, last_completed_odometer, notes, notifications_enabled
+                    last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display
              FROM maintenance_rules
              WHERE id = ?1",
         )?;
@@ -841,7 +865,7 @@ impl Database {
     ) -> Result<Vec<MaintenanceRule>> {
         let mut stmt = conn.prepare_cached(
             "SELECT id, vehicle_id, name, interval_odometer, interval_days,
-                    last_completed_date, last_completed_odometer, notes, notifications_enabled
+                    last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display
              FROM maintenance_rules
              WHERE vehicle_id = ?1
              ORDER BY id ASC",
@@ -864,8 +888,8 @@ impl Database {
             "UPDATE maintenance_rules
              SET name = ?1, interval_odometer = ?2, interval_days = ?3,
                  last_completed_date = ?4, last_completed_odometer = ?5, notes = ?6,
-                 notifications_enabled = ?7
-             WHERE id = ?8",
+                 notifications_enabled = ?7, countdown_display = ?8
+             WHERE id = ?9",
             params![
                 input.name,
                 input.interval_odometer,
@@ -874,6 +898,7 @@ impl Database {
                 input.last_completed_odometer,
                 input.notes,
                 input.notifications_enabled,
+                input.countdown_display.as_str(),
                 id,
             ],
         )?;
@@ -937,8 +962,8 @@ impl Database {
         input.validate()?;
         conn.execute(
             "INSERT INTO maintenance_rules
-             (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 input.vehicle_id,
                 input.name,
@@ -948,12 +973,13 @@ impl Database {
                 input.last_completed_odometer,
                 input.notes,
                 input.notifications_enabled,
+                input.countdown_display.as_str(),
             ],
         )?;
         let id = conn.last_insert_rowid();
         conn.query_row(
             "SELECT id, vehicle_id, name, interval_odometer, interval_days,
-                    last_completed_date, last_completed_odometer, notes, notifications_enabled
+                    last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display
              FROM maintenance_rules
              WHERE id = ?1",
             params![id],
@@ -1064,6 +1090,7 @@ impl Database {
                 last_completed_odometer: new_mod.install_odometer,
                 notes: lr.notes,
                 notifications_enabled: true,
+                countdown_display: lr.countdown_display,
             };
             let rule = Self::insert_maintenance_rule_on(&tx, &rule_input)?;
             let modification = Self::insert_modification_on(&tx, &new_mod, Some(rule.id))?;
@@ -1570,6 +1597,10 @@ fn row_to_fuel_entry(row: &Row<'_>) -> rusqlite::Result<FuelEntry> {
 }
 
 fn row_to_maintenance_rule(row: &Row<'_>) -> rusqlite::Result<MaintenanceRule> {
+    let countdown_raw: String = row.get(9)?;
+    let countdown_display = CountdownDisplay::parse(&countdown_raw).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, Box::new(err))
+    })?;
     Ok(MaintenanceRule {
         id: row.get(0)?,
         vehicle_id: row.get(1)?,
@@ -1580,6 +1611,7 @@ fn row_to_maintenance_rule(row: &Row<'_>) -> rusqlite::Result<MaintenanceRule> {
         last_completed_odometer: row.get(6)?,
         notes: row.get(7)?,
         notifications_enabled: row.get(8)?,
+        countdown_display,
     })
 }
 
@@ -1628,7 +1660,7 @@ mod tests {
         assert_eq!(status.synchronous, 2);
         assert!(status.foreign_keys);
         assert_eq!(status.user_version, CURRENT_SCHEMA_VERSION);
-        assert_eq!(status.user_version, 7);
+        assert_eq!(status.user_version, 8);
         assert_eq!(db.temp_store().expect("temp store"), 2);
         assert_eq!(db.mmap_size().expect("mmap size"), None);
     }
@@ -1643,7 +1675,7 @@ mod tests {
             err,
             OpenDiffError::UnsupportedSchemaVersion {
                 version: 99,
-                max_supported: 7
+                max_supported: 8
             }
         ));
     }
@@ -1881,9 +1913,11 @@ mod tests {
                 last_completed_odometer: Some(45_000),
                 notes: None,
                 notifications_enabled: true,
+                countdown_display: CountdownDisplay::Miles,
             })
             .expect("create rule");
         assert!(rule.notifications_enabled);
+        assert_eq!(rule.countdown_display, CountdownDisplay::Miles);
         let rule_updated = db
             .update_maintenance_rule(
                 rule.id,
@@ -1895,13 +1929,15 @@ mod tests {
                     last_completed_odometer: Some(45_000),
                     notes: None,
                     notifications_enabled: false,
+                    countdown_display: CountdownDisplay::Days,
                 },
             )
-            .expect("update rule notifications_enabled");
+            .expect("update rule notifications_enabled and countdown_display");
         assert!(!rule_updated.notifications_enabled);
+        assert_eq!(rule_updated.countdown_display, CountdownDisplay::Days);
         assert_eq!(
-            db.list_maintenance_rules(v.id).expect("list rules").len(),
-            1
+            db.list_maintenance_rules(v.id).expect("list rules")[0].countdown_display,
+            CountdownDisplay::Days
         );
 
         // Modification CRUD
@@ -1995,6 +2031,7 @@ mod tests {
                 last_completed_odometer: None,
                 notes: None,
                 notifications_enabled: true,
+                countdown_display: CountdownDisplay::Both,
             }),
             Err(OpenDiffError::NotFound {
                 entity: "Vehicle",
@@ -2292,6 +2329,7 @@ mod tests {
                 last_completed_odometer: None,
                 notes: None,
                 notifications_enabled: true,
+                countdown_display: CountdownDisplay::Both,
             })
             .expect("rule");
         let modification = db
@@ -2516,6 +2554,7 @@ mod tests {
             last_completed_odometer: Some(40_000),
             notes: None,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Both,
         })
         .expect("rule");
 
@@ -2592,6 +2631,7 @@ mod tests {
                     interval_miles: Some(15_000),
                     interval_months: Some(12),
                     notes: Some("75W-90 GL-5 gear oil".to_owned()),
+                    countdown_display: CountdownDisplay::Miles,
                 }),
             )
             .expect("create mod with rule");
@@ -2606,6 +2646,7 @@ mod tests {
         assert_eq!(rule.last_completed_odometer, Some(40_000));
         assert_eq!(rule.notes.as_deref(), Some("75W-90 GL-5 gear oil"));
         assert!(rule.notifications_enabled);
+        assert_eq!(rule.countdown_display, CountdownDisplay::Miles);
 
         // Evaluate maintenance against an odometer within DueSoon window (40,000 + 15,000 - 54,700 = 300).
         let evals = db
@@ -2635,6 +2676,7 @@ mod tests {
                     interval_miles: Some(30_000),
                     interval_months: None,
                     notes: None,
+                    countdown_display: CountdownDisplay::Both,
                 }),
             )
             .expect("create coilovers with custom service_type");
@@ -2702,6 +2744,7 @@ mod tests {
                 interval_miles: None,
                 interval_months: None,
                 notes: None,
+                countdown_display: CountdownDisplay::Both,
             }),
         );
         assert!(matches!(
@@ -2725,6 +2768,7 @@ mod tests {
                 last_completed_odometer: None,
                 notes: None,
                 notifications_enabled: true,
+                countdown_display: CountdownDisplay::Both,
             })
             .expect("create v2 rule");
         let cross_err = db.create_modification(&NewModification {
@@ -2757,6 +2801,7 @@ mod tests {
                 last_completed_odometer: None,
                 notes: None,
                 notifications_enabled: true,
+                countdown_display: CountdownDisplay::Both,
             })
             .expect("create v1 rule");
         let both_err = db.create_modification_with_rule(
@@ -2776,6 +2821,7 @@ mod tests {
                 interval_miles: Some(15_000),
                 interval_months: None,
                 notes: None,
+                countdown_display: CountdownDisplay::Both,
             }),
         );
         assert!(matches!(
@@ -2870,6 +2916,7 @@ mod tests {
             last_completed_odometer: Some(10_000),
             notes: None,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Days,
         })
         .expect("rule");
         db.create_modification(&NewModification {

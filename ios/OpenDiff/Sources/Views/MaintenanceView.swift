@@ -205,32 +205,25 @@ private struct MaintenanceEvaluationRow: View {
                 DueStatusBadge(status: evaluation.status)
             }
 
-            if evaluation.odometerRemaining != nil || evaluation.daysRemaining != nil {
+            let countdown = Formatting.visibleCountdownMetrics(for: evaluation)
+            if !countdown.isEmpty {
                 HStack(spacing: 16) {
-                    if let odomRemaining = evaluation.odometerRemaining {
+                    if let odomRemaining = countdown.odometerRemaining {
                         HStack(spacing: 5) {
                             Image(systemName: "gauge")
-                            Text(
-                                odomRemaining <= 0
-                                    ? "Overdue by \(Formatting.odometerMagnitude(odomRemaining))"
-                                    : "\(Formatting.odometer(odomRemaining)) left"
-                            )
-                            .openDiffNumeric()
+                            Text(Formatting.maintenanceOdometerCountdown(odomRemaining))
+                                .openDiffNumeric()
                         }
                         .font(.subheadline)
                         .foregroundStyle(odomRemaining <= 0 ? .red : .secondary)
                         .lineLimit(1)
                     }
 
-                    if let daysRemaining = evaluation.daysRemaining {
+                    if let daysRemaining = countdown.daysRemaining {
                         HStack(spacing: 5) {
                             Image(systemName: "calendar")
-                            Text(
-                                daysRemaining <= 0
-                                    ? "Overdue by \(daysRemaining == Int64.min ? "\(Int64.max)" : "\(abs(daysRemaining))")d"
-                                    : "\(daysRemaining)d left"
-                            )
-                            .openDiffNumeric()
+                            Text(Formatting.maintenanceDaysCountdown(daysRemaining))
+                                .openDiffNumeric()
                         }
                         .font(.subheadline)
                         .foregroundStyle(daysRemaining <= 0 ? .red : .secondary)
@@ -366,27 +359,20 @@ private struct CompleteMaintenanceSheet: View {
                             DueStatusBadge(status: current.status)
                         }
 
-                        if current.odometerRemaining != nil || current.daysRemaining != nil {
+                        let countdown = Formatting.visibleCountdownMetrics(for: current)
+                        if !countdown.isEmpty {
                             HStack(spacing: 14) {
-                                if let odomRemaining = current.odometerRemaining {
-                                    Text(
-                                        odomRemaining <= 0
-                                            ? "Overdue by \(Formatting.odometerMagnitude(odomRemaining))"
-                                            : "\(Formatting.odometer(odomRemaining)) remaining"
-                                    )
-                                    .foregroundStyle(odomRemaining <= 0 ? .red : .secondary)
-                                    .lineLimit(1)
-                                    .openDiffNumeric()
+                                if let odomRemaining = countdown.odometerRemaining {
+                                    Text(Formatting.maintenanceOdometerCountdown(odomRemaining))
+                                        .foregroundStyle(odomRemaining <= 0 ? .red : .secondary)
+                                        .lineLimit(1)
+                                        .openDiffNumeric()
                                 }
-                                if let daysRemaining = current.daysRemaining {
-                                    Text(
-                                        daysRemaining <= 0
-                                            ? "Overdue by \(daysRemaining == Int64.min ? "\(Int64.max)" : "\(abs(daysRemaining))")d"
-                                            : "\(daysRemaining)d remaining"
-                                    )
-                                    .foregroundStyle(daysRemaining <= 0 ? .red : .secondary)
-                                    .lineLimit(1)
-                                    .openDiffNumeric()
+                                if let daysRemaining = countdown.daysRemaining {
+                                    Text(Formatting.maintenanceDaysCountdown(daysRemaining))
+                                        .foregroundStyle(daysRemaining <= 0 ? .red : .secondary)
+                                        .lineLimit(1)
+                                        .openDiffNumeric()
                                 }
                             }
                             .font(.subheadline)
@@ -540,6 +526,7 @@ private struct MaintenanceRuleEditorSheet: View {
     @State private var lastCompletedOdometerText: String
     @State private var notes: String
     @State private var notificationsEnabled: Bool
+    @State private var countdownDisplay: CountdownDisplay
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @State private var isSaving: Bool = false
     @State private var inlineError: String?
@@ -557,6 +544,54 @@ private struct MaintenanceRuleEditorSheet: View {
         _lastCompletedOdometerText = State(initialValue: existingRule?.lastCompletedOdometer.map(String.init) ?? "")
         _notes = State(initialValue: existingRule?.notes ?? "")
         _notificationsEnabled = State(initialValue: existingRule?.notificationsEnabled ?? true)
+
+        let initialDisplay: CountdownDisplay
+        if let existingRule {
+            switch (existingRule.intervalOdometer != nil, existingRule.intervalDays != nil) {
+            case (true, true):
+                initialDisplay = existingRule.countdownDisplay
+            case (true, false):
+                initialDisplay = .miles
+            case (false, true):
+                initialDisplay = .days
+            case (false, false):
+                initialDisplay = .both
+            }
+        } else {
+            initialDisplay = .both
+        }
+        _countdownDisplay = State(initialValue: initialDisplay)
+    }
+
+    private var hasValidOdometerInterval: Bool {
+        let trimmed = intervalOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let parsed = Formatting.parseOdometer(trimmed) else {
+            return false
+        }
+        return parsed > 0
+    }
+
+    private var hasValidDaysInterval: Bool {
+        let trimmed = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let parsed = Int64(trimmed) else {
+            return false
+        }
+        return parsed > 0
+    }
+
+    private func syncCountdownDisplay(previousBoth: Bool, hasOdometer: Bool, hasDays: Bool) {
+        switch (hasOdometer, hasDays) {
+        case (true, false):
+            countdownDisplay = .miles
+        case (false, true):
+            countdownDisplay = .days
+        case (true, true):
+            if !previousBoth {
+                countdownDisplay = .both
+            }
+        case (false, false):
+            countdownDisplay = .both
+        }
     }
 
     var body: some View {
@@ -607,6 +642,21 @@ private struct MaintenanceRuleEditorSheet: View {
                         textAlignment: .right
                     )
                     .openDiffNumeric()
+                }
+
+                if hasValidOdometerInterval && hasValidDaysInterval {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Countdown Display")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Picker("Countdown Display", selection: $countdownDisplay) {
+                            Text("Both").tag(CountdownDisplay.both)
+                            Text("Miles").tag(CountdownDisplay.miles)
+                            Text("Days").tag(CountdownDisplay.days)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    .padding(.vertical, 2)
                 }
             }
 
@@ -668,6 +718,20 @@ private struct MaintenanceRuleEditorSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             dismissKeyboard()
+        }
+        .onChange(of: hasValidOdometerInterval) { oldOdom, newOdom in
+            syncCountdownDisplay(
+                previousBoth: oldOdom && hasValidDaysInterval,
+                hasOdometer: newOdom,
+                hasDays: hasValidDaysInterval
+            )
+        }
+        .onChange(of: hasValidDaysInterval) { oldDays, newDays in
+            syncCountdownDisplay(
+                previousBoth: hasValidOdometerInterval && oldDays,
+                hasOdometer: hasValidOdometerInterval,
+                hasDays: newDays
+            )
         }
         .task {
             notificationStatus = await MaintenanceNotificationScheduler.shared.authorizationStatus()
@@ -742,6 +806,17 @@ private struct MaintenanceRuleEditorSheet: View {
         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedNotes = trimmedNotes.isEmpty ? nil : trimmedNotes
         let isNotificationsEnabled = notificationsEnabled
+        let resolvedCountdownDisplay: CountdownDisplay
+        switch (intervalOdom != nil, intervalDays != nil) {
+        case (true, true):
+            resolvedCountdownDisplay = countdownDisplay
+        case (true, false):
+            resolvedCountdownDisplay = .miles
+        case (false, true):
+            resolvedCountdownDisplay = .days
+        case (false, false):
+            resolvedCountdownDisplay = .both
+        }
 
         isSaving = true
         Task { @MainActor in
@@ -756,7 +831,8 @@ private struct MaintenanceRuleEditorSheet: View {
                             lastCompletedDate: resolvedDate,
                             lastCompletedOdometer: lastOdom,
                             notes: resolvedNotes,
-                            notificationsEnabled: isNotificationsEnabled
+                            notificationsEnabled: isNotificationsEnabled,
+                            countdownDisplay: resolvedCountdownDisplay
                         )
                     )
                 } else {
@@ -769,7 +845,8 @@ private struct MaintenanceRuleEditorSheet: View {
                             lastCompletedDate: resolvedDate,
                             lastCompletedOdometer: lastOdom,
                             notes: resolvedNotes,
-                            notificationsEnabled: isNotificationsEnabled
+                            notificationsEnabled: isNotificationsEnabled,
+                            countdownDisplay: resolvedCountdownDisplay
                         )
                     )
                 }

@@ -1568,8 +1568,9 @@ mod tests {
     use super::*;
     use crate::error::OpenDiffError;
     use crate::models::{
-        DEFAULT_VEHICLE_COLOR_HEX, DEFAULT_VEHICLE_ICON, NewFuelEntry, NewMaintenanceRule,
-        NewModification, NewOdometerEntry, NewServiceRecord, NewVehicle, ServiceKind,
+        CountdownDisplay, DEFAULT_VEHICLE_COLOR_HEX, DEFAULT_VEHICLE_ICON, NewFuelEntry,
+        NewMaintenanceRule, NewModification, NewOdometerEntry, NewServiceRecord, NewVehicle,
+        ServiceKind,
     };
 
     fn assert_valid_pdf_structure(pdf: &[u8]) {
@@ -1793,6 +1794,7 @@ mod tests {
             last_completed_odometer: Some(18_000),
             notes: None,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Both,
         })
         .expect("rule");
 

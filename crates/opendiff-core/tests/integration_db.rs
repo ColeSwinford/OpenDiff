@@ -2,10 +2,10 @@ use std::fs;
 use std::path::Path;
 
 use opendiff_core::{
-    BuildCategoryCost, BuildCostSummary, CURRENT_SCHEMA_VERSION, DEFAULT_VEHICLE_COLOR_HEX,
-    DEFAULT_VEHICLE_ICON, Database, DueStatus, ImportKind, ImportSummary, NewFuelEntry,
-    NewLinkedMaintenanceRule, NewMaintenanceRule, NewModification, NewOdometerEntry,
-    NewServiceRecord, NewVehicle, OpenDiffError, ServiceKind, UpdateFuelEntry,
+    BuildCategoryCost, BuildCostSummary, CURRENT_SCHEMA_VERSION, CountdownDisplay,
+    DEFAULT_VEHICLE_COLOR_HEX, DEFAULT_VEHICLE_ICON, Database, DueStatus, ImportKind,
+    ImportSummary, NewFuelEntry, NewLinkedMaintenanceRule, NewMaintenanceRule, NewModification,
+    NewOdometerEntry, NewServiceRecord, NewVehicle, OpenDiffError, ServiceKind, UpdateFuelEntry,
     UpdateMaintenanceRule, UpdateModification, UpdateOdometerEntry, UpdateServiceRecord,
     UpdateVehicle,
 };
@@ -408,6 +408,7 @@ fn full_crud_round_trips_persisted_on_disk() {
                 last_completed_odometer: Some(15_000),
                 notes: None,
                 notifications_enabled: true,
+                countdown_display: CountdownDisplay::Miles,
             })
             .expect("create rule");
 
@@ -561,11 +562,13 @@ fn full_crud_round_trips_persisted_on_disk() {
                 last_completed_odometer: Some(15_010),
                 notes: Some("Updated interval".to_owned()),
                 notifications_enabled: false,
+                countdown_display: CountdownDisplay::Days,
             },
         )
         .expect("update rule");
     assert_eq!(updated_rule.interval_odometer, Some(7500));
     assert!(!updated_rule.notifications_enabled);
+    assert_eq!(updated_rule.countdown_display, CountdownDisplay::Days);
 
     let updated_mod = db
         .update_modification(
@@ -755,6 +758,7 @@ fn file_backed_foreign_key_cascade_and_validation_rejections() {
             last_completed_odometer: None,
             notes: None,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Both,
         })
         .expect("create rule");
     let modification = db
@@ -920,6 +924,7 @@ fn file_backed_maintenance_evaluation_and_fuel_economy_pipeline() {
             last_completed_odometer: Some(20_000),
             notes: None,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Both,
         })
         .expect("rule 1");
         db.create_maintenance_rule(&NewMaintenanceRule {
@@ -931,6 +936,7 @@ fn file_backed_maintenance_evaluation_and_fuel_economy_pipeline() {
             last_completed_odometer: None,
             notes: None,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Days,
         })
         .expect("rule 2");
         db.create_maintenance_rule(&NewMaintenanceRule {
@@ -942,6 +948,7 @@ fn file_backed_maintenance_evaluation_and_fuel_economy_pipeline() {
             last_completed_odometer: None,
             notes: None,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Miles,
         })
         .expect("rule 3");
 
@@ -1266,6 +1273,7 @@ fn file_backed_v2_to_v3_migration_preserves_data_and_links_rules() {
                     interval_miles: Some(15_000),
                     interval_months: Some(12),
                     notes: Some("Re-oil filter".to_owned()),
+                    countdown_display: CountdownDisplay::Both,
                 }),
             )
             .expect("create linked modification on migrated db");
@@ -1333,6 +1341,7 @@ fn mod_odometer_propagates_to_current_odometer_and_maintenance_on_create_edit_de
         last_completed_odometer: Some(45_000),
         notes: None,
         notifications_enabled: true,
+        countdown_display: CountdownDisplay::Both,
     })
     .expect("create rule");
 
@@ -1484,6 +1493,7 @@ fn file_backed_portability_unified_csv_lubelogger_roundtrip_and_json_restore() {
                 interval_miles: Some(10_000),
                 interval_months: None,
                 notes: None,
+                countdown_display: CountdownDisplay::Miles,
             }),
         )
         .expect("mod with rule");
@@ -1993,6 +2003,7 @@ fn file_backed_v5_to_v6_migration_preserves_rules_and_defaults_notifications_ena
                     last_completed_odometer: migrated_rule.last_completed_odometer,
                     notes: migrated_rule.notes,
                     notifications_enabled: false,
+                    countdown_display: migrated_rule.countdown_display,
                 },
             )
             .expect("disable notifications on rule");
@@ -2118,10 +2129,9 @@ fn file_backed_v6_to_v7_migration_preserves_service_records_and_defaults_kind() 
     assert_no_sidecars(&db_path);
 
     {
-        let db = Database::open(&db_path).expect("migrate v6->v7");
+        let db = Database::open(&db_path).expect("migrate v6->latest");
         let status = db.pragma_status().expect("pragmas");
         assert_eq!(status.user_version, CURRENT_SCHEMA_VERSION);
-        assert_eq!(status.user_version, 7);
         assert_eq!(status.journal_mode.to_lowercase(), "delete");
         assert_eq!(status.synchronous, 2);
         assert!(status.foreign_keys);
@@ -2163,6 +2173,159 @@ fn file_backed_v6_to_v7_migration_preserves_service_records_and_defaults_kind() 
             .get_service_record(record_id)
             .expect("persisted v7 record");
         assert_eq!(persisted.kind, ServiceKind::Repair);
+        assert_no_sidecars(&db_path);
+    }
+}
+
+#[test]
+fn file_backed_v7_to_v8_migration_preserves_rules_and_defaults_countdown_display() {
+    let dir = tempdir().expect("create tempdir");
+    let db_path = dir.path().join("v7_upgrade.sqlite");
+
+    let (vehicle_id, rule_id) = {
+        let conn = Connection::open(&db_path).expect("open raw v7 sqlite");
+        conn.execute_batch(
+            "PRAGMA journal_mode = DELETE;
+             PRAGMA synchronous = FULL;
+             PRAGMA foreign_keys = ON;
+             CREATE TABLE vehicles (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 year INTEGER,
+                 make TEXT NOT NULL,
+                 model TEXT NOT NULL,
+                 license_plate TEXT,
+                 vin TEXT,
+                 notes TEXT,
+                 icon TEXT NOT NULL DEFAULT 'sedan',
+                 color_hex TEXT NOT NULL DEFAULT '#1C1C1E'
+             );
+             CREATE TABLE service_records (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 vehicle_id INTEGER NOT NULL,
+                 date TEXT NOT NULL,
+                 odometer INTEGER NOT NULL CHECK (odometer >= 0),
+                 description TEXT NOT NULL,
+                 cost_cents INTEGER NOT NULL CHECK (cost_cents >= 0),
+                 category TEXT,
+                 notes TEXT,
+                 kind TEXT NOT NULL DEFAULT 'service',
+                 FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+             );
+             CREATE TABLE odometer_entries (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 vehicle_id INTEGER NOT NULL,
+                 date TEXT NOT NULL,
+                 odometer INTEGER NOT NULL CHECK (odometer >= 0),
+                 notes TEXT,
+                 FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+             );
+             CREATE TABLE fuel_entries (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 vehicle_id INTEGER NOT NULL,
+                 date TEXT NOT NULL,
+                 odometer INTEGER CHECK (odometer IS NULL OR odometer >= 0),
+                 fuel_milliunits INTEGER NOT NULL CHECK (fuel_milliunits >= 0),
+                 cost_cents INTEGER NOT NULL CHECK (cost_cents >= 0),
+                 is_full_tank INTEGER NOT NULL CHECK (is_full_tank IN (0, 1)),
+                 missed_fill_up INTEGER NOT NULL DEFAULT 0 CHECK (missed_fill_up IN (0, 1)),
+                 notes TEXT,
+                 FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+             );
+             CREATE TABLE maintenance_rules (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 vehicle_id INTEGER NOT NULL,
+                 name TEXT NOT NULL,
+                 interval_odometer INTEGER CHECK (interval_odometer IS NULL OR interval_odometer > 0),
+                 interval_days INTEGER CHECK (interval_days IS NULL OR interval_days > 0),
+                 last_completed_date TEXT,
+                 last_completed_odometer INTEGER CHECK (last_completed_odometer IS NULL OR last_completed_odometer >= 0),
+                 notes TEXT,
+                 notifications_enabled INTEGER NOT NULL DEFAULT 1,
+                 FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+             );
+             CREATE TABLE modifications (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 vehicle_id INTEGER NOT NULL,
+                 part_name TEXT NOT NULL,
+                 brand TEXT,
+                 category TEXT NOT NULL,
+                 install_date TEXT NOT NULL,
+                 install_odometer INTEGER CHECK (install_odometer IS NULL OR install_odometer >= 0),
+                 cost_cents INTEGER NOT NULL CHECK (cost_cents >= 0),
+                 notes TEXT,
+                 created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                 updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                 maintenance_rule_id INTEGER NULL REFERENCES maintenance_rules(id) ON DELETE SET NULL,
+                 FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+             );
+             PRAGMA user_version = 7;",
+        )
+        .expect("create v7 schema");
+
+        conn.execute(
+            "INSERT INTO vehicles (id, year, make, model, license_plate, vin, notes, icon, color_hex)
+             VALUES (1, 2022, 'Subaru', 'WRX', 'WRX-22', NULL, 'V7 sedan', 'sedan', '#2563EB')",
+            [],
+        )
+        .expect("insert v7 vehicle");
+        conn.execute(
+            "INSERT INTO maintenance_rules (id, vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled)
+             VALUES (14, 1, 'Engine Oil & Filter', 5000, 180, '2026-02-01', 25000, '5W-30 synthetic', 1)",
+            [],
+        )
+        .expect("insert v7 maintenance rule");
+        (1i64, 14i64)
+    };
+    assert_no_sidecars(&db_path);
+
+    {
+        let db = Database::open(&db_path).expect("migrate v7->v8");
+        let status = db.pragma_status().expect("pragmas");
+        assert_eq!(status.user_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(status.user_version, 8);
+        assert_eq!(status.journal_mode.to_lowercase(), "delete");
+        assert_eq!(status.synchronous, 2);
+        assert!(status.foreign_keys);
+
+        let migrated = db
+            .get_maintenance_rule(rule_id)
+            .expect("get migrated v7 rule");
+        assert_eq!(migrated.vehicle_id, vehicle_id);
+        assert_eq!(migrated.name, "Engine Oil & Filter");
+        assert!(migrated.notifications_enabled);
+        assert_eq!(migrated.countdown_display, CountdownDisplay::Both);
+
+        let updated = db
+            .update_maintenance_rule(
+                rule_id,
+                &UpdateMaintenanceRule {
+                    name: migrated.name,
+                    interval_odometer: migrated.interval_odometer,
+                    interval_days: migrated.interval_days,
+                    last_completed_date: migrated.last_completed_date,
+                    last_completed_odometer: migrated.last_completed_odometer,
+                    notes: migrated.notes,
+                    notifications_enabled: migrated.notifications_enabled,
+                    countdown_display: CountdownDisplay::Miles,
+                },
+            )
+            .expect("update countdown_display to miles");
+        assert_eq!(updated.countdown_display, CountdownDisplay::Miles);
+        assert_no_sidecars(&db_path);
+    }
+
+    for _ in 0..2 {
+        let reopened = Database::open(&db_path).expect("reopen v8 db");
+        let status = reopened.pragma_status().expect("pragmas");
+        assert_eq!(status.user_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(status.journal_mode.to_lowercase(), "delete");
+        assert_eq!(status.synchronous, 2);
+        assert!(status.foreign_keys);
+
+        let persisted = reopened
+            .get_maintenance_rule(rule_id)
+            .expect("persisted v8 rule");
+        assert_eq!(persisted.countdown_display, CountdownDisplay::Miles);
         assert_no_sidecars(&db_path);
     }
 }

@@ -2164,10 +2164,11 @@ public struct MaintenanceRule: Equatable, Hashable {
     public var lastCompletedOdometer: Int64?
     public var notes: String?
     public var notificationsEnabled: Bool
+    public var countdownDisplay: CountdownDisplay
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: Int64, vehicleId: Int64, name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool) {
+    public init(id: Int64, vehicleId: Int64, name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool, countdownDisplay: CountdownDisplay) {
         self.id = id
         self.vehicleId = vehicleId
         self.name = name
@@ -2177,6 +2178,7 @@ public struct MaintenanceRule: Equatable, Hashable {
         self.lastCompletedOdometer = lastCompletedOdometer
         self.notes = notes
         self.notificationsEnabled = notificationsEnabled
+        self.countdownDisplay = countdownDisplay
     }
 
     
@@ -2203,7 +2205,8 @@ public struct FfiConverterTypeMaintenanceRule: FfiConverterRustBuffer {
                 lastCompletedDate: FfiConverterOptionString.read(from: &buf), 
                 lastCompletedOdometer: FfiConverterOptionInt64.read(from: &buf), 
                 notes: FfiConverterOptionString.read(from: &buf), 
-                notificationsEnabled: FfiConverterBool.read(from: &buf)
+                notificationsEnabled: FfiConverterBool.read(from: &buf), 
+                countdownDisplay: FfiConverterTypeCountdownDisplay.read(from: &buf)
         )
     }
 
@@ -2217,6 +2220,7 @@ public struct FfiConverterTypeMaintenanceRule: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.lastCompletedOdometer, into: &buf)
         FfiConverterOptionString.write(value.notes, into: &buf)
         FfiConverterBool.write(value.notificationsEnabled, into: &buf)
+        FfiConverterTypeCountdownDisplay.write(value.countdownDisplay, into: &buf)
     }
 }
 
@@ -2413,14 +2417,16 @@ public struct NewLinkedMaintenanceRule: Equatable, Hashable {
     public var intervalMiles: Int64?
     public var intervalMonths: Int32?
     public var notes: String?
+    public var countdownDisplay: CountdownDisplay
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(serviceType: String?, intervalMiles: Int64?, intervalMonths: Int32?, notes: String?) {
+    public init(serviceType: String?, intervalMiles: Int64?, intervalMonths: Int32?, notes: String?, countdownDisplay: CountdownDisplay) {
         self.serviceType = serviceType
         self.intervalMiles = intervalMiles
         self.intervalMonths = intervalMonths
         self.notes = notes
+        self.countdownDisplay = countdownDisplay
     }
 
     
@@ -2442,7 +2448,8 @@ public struct FfiConverterTypeNewLinkedMaintenanceRule: FfiConverterRustBuffer {
                 serviceType: FfiConverterOptionString.read(from: &buf), 
                 intervalMiles: FfiConverterOptionInt64.read(from: &buf), 
                 intervalMonths: FfiConverterOptionInt32.read(from: &buf), 
-                notes: FfiConverterOptionString.read(from: &buf)
+                notes: FfiConverterOptionString.read(from: &buf), 
+                countdownDisplay: FfiConverterTypeCountdownDisplay.read(from: &buf)
         )
     }
 
@@ -2451,6 +2458,7 @@ public struct FfiConverterTypeNewLinkedMaintenanceRule: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.intervalMiles, into: &buf)
         FfiConverterOptionInt32.write(value.intervalMonths, into: &buf)
         FfiConverterOptionString.write(value.notes, into: &buf)
+        FfiConverterTypeCountdownDisplay.write(value.countdownDisplay, into: &buf)
     }
 }
 
@@ -2479,10 +2487,11 @@ public struct NewMaintenanceRule: Equatable, Hashable {
     public var lastCompletedOdometer: Int64?
     public var notes: String?
     public var notificationsEnabled: Bool
+    public var countdownDisplay: CountdownDisplay
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(vehicleId: Int64, name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool) {
+    public init(vehicleId: Int64, name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool, countdownDisplay: CountdownDisplay) {
         self.vehicleId = vehicleId
         self.name = name
         self.intervalOdometer = intervalOdometer
@@ -2491,6 +2500,7 @@ public struct NewMaintenanceRule: Equatable, Hashable {
         self.lastCompletedOdometer = lastCompletedOdometer
         self.notes = notes
         self.notificationsEnabled = notificationsEnabled
+        self.countdownDisplay = countdownDisplay
     }
 
     
@@ -2516,7 +2526,8 @@ public struct FfiConverterTypeNewMaintenanceRule: FfiConverterRustBuffer {
                 lastCompletedDate: FfiConverterOptionString.read(from: &buf), 
                 lastCompletedOdometer: FfiConverterOptionInt64.read(from: &buf), 
                 notes: FfiConverterOptionString.read(from: &buf), 
-                notificationsEnabled: FfiConverterBool.read(from: &buf)
+                notificationsEnabled: FfiConverterBool.read(from: &buf), 
+                countdownDisplay: FfiConverterTypeCountdownDisplay.read(from: &buf)
         )
     }
 
@@ -2529,6 +2540,7 @@ public struct FfiConverterTypeNewMaintenanceRule: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.lastCompletedOdometer, into: &buf)
         FfiConverterOptionString.write(value.notes, into: &buf)
         FfiConverterBool.write(value.notificationsEnabled, into: &buf)
+        FfiConverterTypeCountdownDisplay.write(value.countdownDisplay, into: &buf)
     }
 }
 
@@ -3280,10 +3292,11 @@ public struct UpdateMaintenanceRule: Equatable, Hashable {
     public var lastCompletedOdometer: Int64?
     public var notes: String?
     public var notificationsEnabled: Bool
+    public var countdownDisplay: CountdownDisplay
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool) {
+    public init(name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool, countdownDisplay: CountdownDisplay) {
         self.name = name
         self.intervalOdometer = intervalOdometer
         self.intervalDays = intervalDays
@@ -3291,6 +3304,7 @@ public struct UpdateMaintenanceRule: Equatable, Hashable {
         self.lastCompletedOdometer = lastCompletedOdometer
         self.notes = notes
         self.notificationsEnabled = notificationsEnabled
+        self.countdownDisplay = countdownDisplay
     }
 
     
@@ -3315,7 +3329,8 @@ public struct FfiConverterTypeUpdateMaintenanceRule: FfiConverterRustBuffer {
                 lastCompletedDate: FfiConverterOptionString.read(from: &buf), 
                 lastCompletedOdometer: FfiConverterOptionInt64.read(from: &buf), 
                 notes: FfiConverterOptionString.read(from: &buf), 
-                notificationsEnabled: FfiConverterBool.read(from: &buf)
+                notificationsEnabled: FfiConverterBool.read(from: &buf), 
+                countdownDisplay: FfiConverterTypeCountdownDisplay.read(from: &buf)
         )
     }
 
@@ -3327,6 +3342,7 @@ public struct FfiConverterTypeUpdateMaintenanceRule: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.lastCompletedOdometer, into: &buf)
         FfiConverterOptionString.write(value.notes, into: &buf)
         FfiConverterBool.write(value.notificationsEnabled, into: &buf)
+        FfiConverterTypeCountdownDisplay.write(value.countdownDisplay, into: &buf)
     }
 }
 
@@ -3796,6 +3812,79 @@ public func FfiConverterTypeVehicleDashboardSnapshot_lift(_ buf: RustBuffer) thr
 @Sendable public func FfiConverterTypeVehicleDashboardSnapshot_lower(_ value: VehicleDashboardSnapshot) -> RustBuffer {
     return FfiConverterTypeVehicleDashboardSnapshot.lower(value)
 }
+
+
+
+public enum CountdownDisplay: Equatable, Hashable {
+    
+    case both
+    case miles
+    case days
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CountdownDisplay: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCountdownDisplay: FfiConverterRustBuffer {
+    typealias SwiftType = CountdownDisplay
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CountdownDisplay {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .both
+        
+        case 2: return .miles
+        
+        case 3: return .days
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CountdownDisplay, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .both:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .miles:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .days:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCountdownDisplay_lift(_ buf: RustBuffer) throws -> CountdownDisplay {
+    return try FfiConverterTypeCountdownDisplay.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCountdownDisplay_lower(_ value: CountdownDisplay) -> RustBuffer {
+    return FfiConverterTypeCountdownDisplay.lower(value)
+}
+
 
 
 

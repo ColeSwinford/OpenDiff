@@ -268,10 +268,12 @@ final class OpenDiffKitTests: XCTestCase {
                 lastCompletedDate: "2026-01-01",
                 lastCompletedOdometer: 40_000,
                 notes: nil,
-                notificationsEnabled: true
+                notificationsEnabled: true,
+                countdownDisplay: .miles
             )
         )
         XCTAssertTrue(rule.notificationsEnabled)
+        XCTAssertEqual(rule.countdownDisplay, .miles)
 
         XCTAssertEqual(try db.currentOdometer(vehicleId: vehicle.id), 44_700)
 
@@ -377,7 +379,7 @@ final class OpenDiffKitTests: XCTestCase {
     }
 
     func testTypedFfiErrorsAndTopLevelHelpers() throws {
-        XCTAssertEqual(currentSchemaVersion(), 7)
+        XCTAssertEqual(currentSchemaVersion(), 8)
         XCTAssertEqual(defaultDueThresholds(), DueThresholds(odometerUnits: 500, days: 14))
         XCTAssertEqual(todayIsoDate().count, 10)
 

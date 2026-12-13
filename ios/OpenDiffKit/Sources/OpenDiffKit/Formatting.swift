@@ -1,5 +1,21 @@
 import Foundation
 
+public typealias MaintenanceStatus = MaintenanceEvaluation
+
+public struct MaintenanceCountdownMetrics: Equatable, Sendable {
+    public let odometerRemaining: Int64?
+    public let daysRemaining: Int64?
+
+    public init(odometerRemaining: Int64?, daysRemaining: Int64?) {
+        self.odometerRemaining = odometerRemaining
+        self.daysRemaining = daysRemaining
+    }
+
+    public var isEmpty: Bool {
+        odometerRemaining == nil && daysRemaining == nil
+    }
+}
+
 public enum Formatting {
     public static func vehicleTitle(_ vehicle: Vehicle) -> String {
         if let year = vehicle.year {
@@ -102,6 +118,72 @@ public enum Formatting {
         case .repair:
             return "Repair"
         }
+    }
+
+    public static func countdownDisplayTitle(_ display: CountdownDisplay) -> String {
+        switch display {
+        case .both:
+            return "Both"
+        case .miles:
+            return "Miles"
+        case .days:
+            return "Days"
+        }
+    }
+
+    /// Resolves which countdown metrics should be displayed for a `MaintenanceStatus`,
+    /// honoring `rule.countdownDisplay` while falling back gracefully when only one
+    /// interval (`odometerRemaining` or `daysRemaining`) is present.
+    public static func visibleCountdownMetrics(
+        for status: MaintenanceStatus
+    ) -> MaintenanceCountdownMetrics {
+        let odom = status.odometerRemaining
+        let days = status.daysRemaining
+
+        switch (odom, days) {
+        case let (odomValue?, daysValue?):
+            switch status.rule.countdownDisplay {
+            case .both:
+                return MaintenanceCountdownMetrics(odometerRemaining: odomValue, daysRemaining: daysValue)
+            case .miles:
+                return MaintenanceCountdownMetrics(odometerRemaining: odomValue, daysRemaining: nil)
+            case .days:
+                return MaintenanceCountdownMetrics(odometerRemaining: nil, daysRemaining: daysValue)
+            }
+        case let (odomValue?, nil):
+            return MaintenanceCountdownMetrics(odometerRemaining: odomValue, daysRemaining: nil)
+        case let (nil, daysValue?):
+            return MaintenanceCountdownMetrics(odometerRemaining: nil, daysRemaining: daysValue)
+        case (nil, nil):
+            return MaintenanceCountdownMetrics(odometerRemaining: nil, daysRemaining: nil)
+        }
+    }
+
+    public static func maintenanceOdometerCountdown(_ remaining: Int64) -> String {
+        remaining <= 0
+            ? "Overdue by \(odometerMagnitude(remaining))"
+            : "\(odometer(remaining)) left"
+    }
+
+    public static func maintenanceDaysCountdown(_ remaining: Int64) -> String {
+        remaining <= 0
+            ? "Overdue by \(absMagnitude(remaining))d"
+            : "\(remaining)d left"
+    }
+
+    /// Formats a `MaintenanceStatus` countdown string respecting `rule.countdownDisplay`
+    /// (`Both`, `Miles`, or `Days`) while falling back gracefully when only one interval
+    /// (`odometerRemaining` or `daysRemaining`) is available.
+    public static func maintenanceCountdown(_ status: MaintenanceStatus) -> String? {
+        let metrics = visibleCountdownMetrics(for: status)
+        var parts: [String] = []
+        if let odomRemaining = metrics.odometerRemaining {
+            parts.append(maintenanceOdometerCountdown(odomRemaining))
+        }
+        if let daysRemaining = metrics.daysRemaining {
+            parts.append(maintenanceDaysCountdown(daysRemaining))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// Parses a currency string (e.g., `"45.50"`, `"$1,234.56"`, `"-10"`) into integer cents

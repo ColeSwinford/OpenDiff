@@ -537,11 +537,23 @@ private struct ModificationEditorSheet: View {
 
             let trimmedServiceType = linkedServiceType.trimmingCharacters(in: .whitespacesAndNewlines)
             let trimmedRuleNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedCountdownDisplay: CountdownDisplay
+            switch (intervalMiles != nil, intervalMonths != nil) {
+            case (true, true):
+                resolvedCountdownDisplay = .both
+            case (true, false):
+                resolvedCountdownDisplay = .miles
+            case (false, true):
+                resolvedCountdownDisplay = .days
+            case (false, false):
+                resolvedCountdownDisplay = .both
+            }
             linkedRule = NewLinkedMaintenanceRule(
                 serviceType: trimmedServiceType.isEmpty ? nil : trimmedServiceType,
                 intervalMiles: intervalMiles,
                 intervalMonths: intervalMonths,
-                notes: trimmedRuleNotes.isEmpty ? nil : trimmedRuleNotes
+                notes: trimmedRuleNotes.isEmpty ? nil : trimmedRuleNotes,
+                countdownDisplay: resolvedCountdownDisplay
             )
         }
 

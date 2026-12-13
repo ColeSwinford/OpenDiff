@@ -373,6 +373,45 @@ impl UpdateFuelEntry {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CountdownDisplay {
+    #[default]
+    Both,
+    Miles,
+    Days,
+}
+
+impl CountdownDisplay {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Both => "both",
+            Self::Miles => "miles",
+            Self::Days => "days",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "both" => Ok(Self::Both),
+            "miles" => Ok(Self::Miles),
+            "days" => Ok(Self::Days),
+            _ => Err(OpenDiffError::Validation {
+                field: "countdown_display",
+                message: "must be 'both', 'miles', or 'days'".to_owned(),
+            }),
+        }
+    }
+}
+
+impl std::str::FromStr for CountdownDisplay {
+    type Err = OpenDiffError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        Self::parse(s)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MaintenanceRule {
     pub id: i64,
@@ -385,6 +424,8 @@ pub struct MaintenanceRule {
     pub notes: Option<String>,
     #[serde(default = "default_true")]
     pub notifications_enabled: bool,
+    #[serde(default)]
+    pub countdown_display: CountdownDisplay,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -398,6 +439,8 @@ pub struct NewMaintenanceRule {
     pub notes: Option<String>,
     #[serde(default = "default_true")]
     pub notifications_enabled: bool,
+    #[serde(default)]
+    pub countdown_display: CountdownDisplay,
 }
 
 impl NewMaintenanceRule {
@@ -422,6 +465,8 @@ pub struct UpdateMaintenanceRule {
     pub notes: Option<String>,
     #[serde(default = "default_true")]
     pub notifications_enabled: bool,
+    #[serde(default)]
+    pub countdown_display: CountdownDisplay,
 }
 
 impl UpdateMaintenanceRule {
@@ -527,6 +572,8 @@ pub struct NewLinkedMaintenanceRule {
     pub interval_miles: Option<i64>,
     pub interval_months: Option<i32>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub countdown_display: CountdownDisplay,
 }
 
 impl NewLinkedMaintenanceRule {
@@ -822,6 +869,53 @@ mod tests {
         let rule: MaintenanceRule =
             serde_json::from_str(legacy_rule_json).expect("deserialize pre-v6 rule");
         assert!(rule.notifications_enabled);
+        assert_eq!(rule.countdown_display, CountdownDisplay::Both);
+    }
+
+    #[test]
+    fn countdown_display_parses_serializes_and_defaults_legacy_json() {
+        assert_eq!(
+            CountdownDisplay::parse("both").expect("both"),
+            CountdownDisplay::Both
+        );
+        assert_eq!(
+            CountdownDisplay::parse("MILES").expect("miles"),
+            CountdownDisplay::Miles
+        );
+        assert_eq!(
+            CountdownDisplay::parse(" days ").expect("days"),
+            CountdownDisplay::Days
+        );
+        assert!(CountdownDisplay::parse("hours").is_err());
+
+        assert_eq!(
+            serde_json::to_string(&CountdownDisplay::Both).expect("serialize both"),
+            "\"both\""
+        );
+        assert_eq!(
+            serde_json::to_string(&CountdownDisplay::Miles).expect("serialize miles"),
+            "\"miles\""
+        );
+        assert_eq!(
+            serde_json::to_string(&CountdownDisplay::Days).expect("serialize days"),
+            "\"days\""
+        );
+
+        let pre_v8_json = r#"{
+            "id": 15,
+            "vehicle_id": 3,
+            "name": "Tire Rotation",
+            "interval_odometer": 6000,
+            "interval_days": 180,
+            "last_completed_date": "2026-01-15",
+            "last_completed_odometer": 12000,
+            "notes": null,
+            "notifications_enabled": false
+        }"#;
+        let rule: MaintenanceRule =
+            serde_json::from_str(pre_v8_json).expect("deserialize pre-v8 rule");
+        assert!(!rule.notifications_enabled);
+        assert_eq!(rule.countdown_display, CountdownDisplay::Both);
     }
 
     #[test]
@@ -1004,6 +1098,7 @@ mod tests {
             last_completed_odometer: None,
             notes: None,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Both,
         };
         assert!(matches!(
             missing_interval.validate(),
@@ -1022,6 +1117,7 @@ mod tests {
             last_completed_odometer: None,
             notes: None,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Days,
         };
         assert!(matches!(
             zero_days.validate(),
@@ -1040,6 +1136,7 @@ mod tests {
             last_completed_odometer: None,
             notes: None,
             notifications_enabled: false,
+            countdown_display: CountdownDisplay::Miles,
         };
         assert!(matches!(
             neg_interval_odom.validate(),
@@ -1057,6 +1154,7 @@ mod tests {
             last_completed_odometer: Some(-1),
             notes: None,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Both,
         };
         assert!(matches!(
             neg_last_odom.validate(),
@@ -1074,6 +1172,7 @@ mod tests {
             last_completed_odometer: Some(25_000),
             notes: None,
             notifications_enabled: false,
+            countdown_display: CountdownDisplay::Both,
         };
         assert!(matches!(
             bad_last_date.validate(),
@@ -1206,6 +1305,7 @@ mod tests {
             interval_miles: Some(30_000),
             interval_months: None,
             notes: None,
+            countdown_display: CountdownDisplay::Miles,
         };
         assert!(miles_only.validate().is_ok());
 
@@ -1214,6 +1314,7 @@ mod tests {
             interval_miles: None,
             interval_months: Some(24),
             notes: Some("2 year check".to_owned()),
+            countdown_display: CountdownDisplay::Days,
         };
         assert!(months_only.validate().is_ok());
 
@@ -1222,6 +1323,7 @@ mod tests {
             interval_miles: None,
             interval_months: None,
             notes: None,
+            countdown_display: CountdownDisplay::Both,
         };
         assert!(matches!(
             missing.validate(),
@@ -1236,6 +1338,7 @@ mod tests {
             interval_miles: None,
             interval_months: Some(0),
             notes: None,
+            countdown_display: CountdownDisplay::Both,
         };
         assert!(matches!(
             zero_months.validate(),
@@ -1250,6 +1353,7 @@ mod tests {
             interval_miles: Some(-500),
             interval_months: None,
             notes: None,
+            countdown_display: CountdownDisplay::Both,
         };
         assert!(matches!(
             neg_miles.validate(),

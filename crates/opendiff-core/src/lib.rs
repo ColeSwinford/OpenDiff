@@ -31,9 +31,9 @@ pub use maintenance::{
     evaluate_maintenance_rule_with_thresholds, today_iso_date,
 };
 pub use models::{
-    AppBootstrapSnapshot, BuildCategoryCost, BuildCostSummary, DEFAULT_VEHICLE_COLOR_HEX,
-    DEFAULT_VEHICLE_ICON, FuelEntry, MaintenanceRule, Modification, NewFuelEntry,
-    NewLinkedMaintenanceRule, NewMaintenanceRule, NewModification, NewOdometerEntry,
+    AppBootstrapSnapshot, BuildCategoryCost, BuildCostSummary, CountdownDisplay,
+    DEFAULT_VEHICLE_COLOR_HEX, DEFAULT_VEHICLE_ICON, FuelEntry, MaintenanceRule, Modification,
+    NewFuelEntry, NewLinkedMaintenanceRule, NewMaintenanceRule, NewModification, NewOdometerEntry,
     NewServiceRecord, NewVehicle, OcrTextBlock, OdometerEntry, ParsedFuelReceipt, ServiceKind,
     ServiceRecord, UpdateFuelEntry, UpdateMaintenanceRule, UpdateModification, UpdateOdometerEntry,
     UpdateServiceRecord, UpdateVehicle, Vehicle, VehicleDashboardSnapshot, normalize_color_hex,

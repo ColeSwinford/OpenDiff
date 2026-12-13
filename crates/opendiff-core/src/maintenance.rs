@@ -225,6 +225,7 @@ mod tests {
             last_completed_odometer: Some(40_000),
             notes: None,
             notifications_enabled: true,
+            countdown_display: crate::models::CountdownDisplay::Both,
         }
     }
 
@@ -289,6 +290,7 @@ mod tests {
             last_completed_odometer: None,
             notes: None,
             notifications_enabled: true,
+            countdown_display: crate::models::CountdownDisplay::Both,
         };
         let eval = evaluate_maintenance_rule(&no_baseline_rule, Some(50_000), "2026-06-01")
             .expect("eval unknown");
@@ -309,6 +311,7 @@ mod tests {
             last_completed_odometer: Some(10_000),
             notes: None,
             notifications_enabled: true,
+            countdown_display: crate::models::CountdownDisplay::Miles,
         };
         let eval_no_odom =
             evaluate_maintenance_rule(&odom_only_rule, None, "2026-06-01").expect("no curr odom");

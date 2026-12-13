@@ -170,4 +170,80 @@ final class FormattingTests: XCTestCase {
             XCTAssertNil(Formatting.date(fromIsoDate: "", calendar: calendar))
         }
     }
+
+    func testMaintenanceCountdownDisplayAndGracefulSingleIntervalFallback() {
+        XCTAssertEqual(Formatting.countdownDisplayTitle(.both), "Both")
+        XCTAssertEqual(Formatting.countdownDisplayTitle(.miles), "Miles")
+        XCTAssertEqual(Formatting.countdownDisplayTitle(.days), "Days")
+
+        func makeStatus(
+            display: CountdownDisplay,
+            odometerRemaining: Int64?,
+            daysRemaining: Int64?
+        ) -> MaintenanceStatus {
+            let rule = MaintenanceRule(
+                id: 1,
+                vehicleId: 1,
+                name: "Engine Oil & Filter",
+                intervalOdometer: odometerRemaining == nil ? nil : 5_000,
+                intervalDays: daysRemaining == nil ? nil : 180,
+                lastCompletedDate: "2026-01-01",
+                lastCompletedOdometer: 40_000,
+                notes: nil,
+                notificationsEnabled: true,
+                countdownDisplay: display
+            )
+            return MaintenanceStatus(
+                rule: rule,
+                status: .ok,
+                dueOdometer: odometerRemaining == nil ? nil : 45_000,
+                odometerRemaining: odometerRemaining,
+                dueDate: daysRemaining == nil ? nil : "2026-06-30",
+                daysRemaining: daysRemaining
+            )
+        }
+
+        let bothStatus = makeStatus(display: .both, odometerRemaining: 5_000, daysRemaining: 177)
+        XCTAssertEqual(Formatting.maintenanceCountdown(bothStatus), "5,000 mi left · 177d left")
+        XCTAssertEqual(
+            Formatting.visibleCountdownMetrics(for: bothStatus),
+            MaintenanceCountdownMetrics(odometerRemaining: 5_000, daysRemaining: 177)
+        )
+
+        let milesOnlyPref = makeStatus(display: .miles, odometerRemaining: 5_000, daysRemaining: 177)
+        XCTAssertEqual(Formatting.maintenanceCountdown(milesOnlyPref), "5,000 mi left")
+        XCTAssertEqual(
+            Formatting.visibleCountdownMetrics(for: milesOnlyPref),
+            MaintenanceCountdownMetrics(odometerRemaining: 5_000, daysRemaining: nil)
+        )
+
+        let daysOnlyPref = makeStatus(display: .days, odometerRemaining: 5_000, daysRemaining: 177)
+        XCTAssertEqual(Formatting.maintenanceCountdown(daysOnlyPref), "177d left")
+        XCTAssertEqual(
+            Formatting.visibleCountdownMetrics(for: daysOnlyPref),
+            MaintenanceCountdownMetrics(odometerRemaining: nil, daysRemaining: 177)
+        )
+
+        // Graceful fallback when preference disagrees with the only available interval
+        let onlyMilesAvailableWithDaysPref = makeStatus(display: .days, odometerRemaining: 1_250, daysRemaining: nil)
+        XCTAssertEqual(Formatting.maintenanceCountdown(onlyMilesAvailableWithDaysPref), "1,250 mi left")
+
+        let onlyDaysAvailableWithMilesPref = makeStatus(display: .miles, odometerRemaining: nil, daysRemaining: 45)
+        XCTAssertEqual(Formatting.maintenanceCountdown(onlyDaysAvailableWithMilesPref), "45d left")
+
+        // Overdue formatting including Int64.min safety
+        let overdueBoth = makeStatus(display: .both, odometerRemaining: -250, daysRemaining: -10)
+        XCTAssertEqual(Formatting.maintenanceCountdown(overdueBoth), "Overdue by 250 mi · Overdue by 10d")
+
+        let minIntDays = makeStatus(display: .days, odometerRemaining: nil, daysRemaining: Int64.min)
+        XCTAssertEqual(
+            Formatting.maintenanceCountdown(minIntDays),
+            "Overdue by 9223372036854775808d"
+        )
+
+        // Unknown / no baseline
+        let neither = makeStatus(display: .both, odometerRemaining: nil, daysRemaining: nil)
+        XCTAssertNil(Formatting.maintenanceCountdown(neither))
+        XCTAssertTrue(Formatting.visibleCountdownMetrics(for: neither).isEmpty)
+    }
 }

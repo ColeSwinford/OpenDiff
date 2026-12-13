@@ -433,6 +433,33 @@ impl From<UpdateFuelEntry> for core::UpdateFuelEntry {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CountdownDisplay {
+    Both,
+    Miles,
+    Days,
+}
+
+impl From<CountdownDisplay> for core::CountdownDisplay {
+    fn from(d: CountdownDisplay) -> Self {
+        match d {
+            CountdownDisplay::Both => Self::Both,
+            CountdownDisplay::Miles => Self::Miles,
+            CountdownDisplay::Days => Self::Days,
+        }
+    }
+}
+
+impl From<core::CountdownDisplay> for CountdownDisplay {
+    fn from(d: core::CountdownDisplay) -> Self {
+        match d {
+            core::CountdownDisplay::Both => Self::Both,
+            core::CountdownDisplay::Miles => Self::Miles,
+            core::CountdownDisplay::Days => Self::Days,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MaintenanceRule {
     pub id: i64,
@@ -444,6 +471,7 @@ pub struct MaintenanceRule {
     pub last_completed_odometer: Option<i64>,
     pub notes: Option<String>,
     pub notifications_enabled: bool,
+    pub countdown_display: CountdownDisplay,
 }
 
 impl From<core::MaintenanceRule> for MaintenanceRule {
@@ -458,6 +486,7 @@ impl From<core::MaintenanceRule> for MaintenanceRule {
             last_completed_odometer: r.last_completed_odometer,
             notes: r.notes,
             notifications_enabled: r.notifications_enabled,
+            countdown_display: r.countdown_display.into(),
         }
     }
 }
@@ -472,6 +501,7 @@ pub struct NewMaintenanceRule {
     pub last_completed_odometer: Option<i64>,
     pub notes: Option<String>,
     pub notifications_enabled: bool,
+    pub countdown_display: CountdownDisplay,
 }
 
 impl From<NewMaintenanceRule> for core::NewMaintenanceRule {
@@ -485,6 +515,7 @@ impl From<NewMaintenanceRule> for core::NewMaintenanceRule {
             last_completed_odometer: r.last_completed_odometer,
             notes: r.notes,
             notifications_enabled: r.notifications_enabled,
+            countdown_display: r.countdown_display.into(),
         }
     }
 }
@@ -498,6 +529,7 @@ pub struct UpdateMaintenanceRule {
     pub last_completed_odometer: Option<i64>,
     pub notes: Option<String>,
     pub notifications_enabled: bool,
+    pub countdown_display: CountdownDisplay,
 }
 
 impl From<UpdateMaintenanceRule> for core::UpdateMaintenanceRule {
@@ -510,6 +542,7 @@ impl From<UpdateMaintenanceRule> for core::UpdateMaintenanceRule {
             last_completed_odometer: r.last_completed_odometer,
             notes: r.notes,
             notifications_enabled: r.notifications_enabled,
+            countdown_display: r.countdown_display.into(),
         }
     }
 }
@@ -611,6 +644,7 @@ pub struct NewLinkedMaintenanceRule {
     pub interval_miles: Option<i64>,
     pub interval_months: Option<i32>,
     pub notes: Option<String>,
+    pub countdown_display: CountdownDisplay,
 }
 
 impl From<NewLinkedMaintenanceRule> for core::NewLinkedMaintenanceRule {
@@ -620,6 +654,7 @@ impl From<NewLinkedMaintenanceRule> for core::NewLinkedMaintenanceRule {
             interval_miles: r.interval_miles,
             interval_months: r.interval_months,
             notes: r.notes,
+            countdown_display: r.countdown_display.into(),
         }
     }
 }
@@ -1690,9 +1725,11 @@ mod tests {
                     last_completed_odometer: Some(40_000),
                     notes: None,
                     notifications_enabled: true,
+                    countdown_display: CountdownDisplay::Miles,
                 })
                 .expect("create rule");
             assert!(rule.notifications_enabled);
+            assert_eq!(rule.countdown_display, CountdownDisplay::Miles);
             let rule_updated = db
                 .update_maintenance_rule(
                     rule.id,
@@ -1704,10 +1741,12 @@ mod tests {
                         last_completed_odometer: Some(40_000),
                         notes: Some("Every 5k".to_owned()),
                         notifications_enabled: false,
+                        countdown_display: CountdownDisplay::Days,
                     },
                 )
                 .expect("update rule");
             assert!(!rule_updated.notifications_enabled);
+            assert_eq!(rule_updated.countdown_display, CountdownDisplay::Days);
             assert_eq!(
                 db.get_maintenance_rule(rule.id).expect("get rule"),
                 rule_updated
@@ -1861,6 +1900,7 @@ mod tests {
         let reopened_rules = reopened.list_maintenance_rules(car_id).expect("rules");
         assert_eq!(reopened_rules.len(), 1);
         assert!(!reopened_rules[0].notifications_enabled);
+        assert_eq!(reopened_rules[0].countdown_display, CountdownDisplay::Days);
         assert_eq!(reopened.list_modifications(car_id).expect("mods").len(), 1);
 
         reopened.delete_service_record(sr_id).expect("delete sr");
@@ -1886,7 +1926,7 @@ mod tests {
 
     #[test]
     fn ffi_propagates_typed_errors_and_handles_lock_poisoning() {
-        assert_eq!(current_schema_version(), 7);
+        assert_eq!(current_schema_version(), 8);
         assert_eq!(
             default_due_thresholds(),
             DueThresholds {
@@ -2135,6 +2175,7 @@ mod tests {
                     interval_miles: Some(20_000),
                     interval_months: Some(24),
                     notes: Some("Motul RBF600 flush".to_owned()),
+                    countdown_display: CountdownDisplay::Miles,
                 }),
             )
             .expect("create linked modification");
@@ -2147,6 +2188,7 @@ mod tests {
         assert_eq!(rule.last_completed_date.as_deref(), Some("2026-03-01"));
         assert_eq!(rule.last_completed_odometer, Some(20_000));
         assert!(rule.notifications_enabled);
+        assert_eq!(rule.countdown_display, CountdownDisplay::Miles);
 
         // Rollback check on validation failure
         let err = db
@@ -2167,6 +2209,7 @@ mod tests {
                     interval_miles: None,
                     interval_months: None,
                     notes: None,
+                    countdown_display: CountdownDisplay::Both,
                 }),
             )
             .expect_err("empty intervals should fail");
@@ -2346,6 +2389,7 @@ mod tests {
             last_completed_odometer: Some(20_000),
             notes: None,
             notifications_enabled: true,
+            countdown_display: CountdownDisplay::Days,
         })
         .expect("rule");
         db.create_modification(NewModification {
@@ -2376,6 +2420,10 @@ mod tests {
         assert_eq!(car1_snap.current_odometer, Some(24_700));
         assert_eq!(car1_snap.maintenance_statuses.len(), 1);
         assert_eq!(car1_snap.maintenance_statuses[0].status, DueStatus::DueSoon);
+        assert_eq!(
+            car1_snap.maintenance_statuses[0].rule.countdown_display,
+            CountdownDisplay::Days
+        );
         assert_eq!(car1_snap.fuel_stats.entry_count, 1);
         assert_eq!(car1_snap.fuel_entries.len(), 1);
         assert_eq!(car1_snap.service_records.len(), 1);

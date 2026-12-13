@@ -8,6 +8,7 @@ public struct OnboardingBaselineRuleSeed: Sendable, Hashable {
     public let lastCompletedOdometer: Int64?
     public let lastCompletedDate: String
     public let notificationsEnabled: Bool
+    public let countdownDisplay: CountdownDisplay
 
     public init(
         title: String,
@@ -16,7 +17,8 @@ public struct OnboardingBaselineRuleSeed: Sendable, Hashable {
         intervalDays: Int64?,
         lastCompletedOdometer: Int64?,
         lastCompletedDate: String,
-        notificationsEnabled: Bool
+        notificationsEnabled: Bool,
+        countdownDisplay: CountdownDisplay = .both
     ) {
         self.title = title
         self.description = description
@@ -25,6 +27,7 @@ public struct OnboardingBaselineRuleSeed: Sendable, Hashable {
         self.lastCompletedOdometer = lastCompletedOdometer
         self.lastCompletedDate = lastCompletedDate
         self.notificationsEnabled = notificationsEnabled
+        self.countdownDisplay = countdownDisplay
     }
 }
 
@@ -244,7 +247,8 @@ public actor OpenDiffBackgroundWorker {
                     lastCompletedDate: trimmedLastDate.isEmpty ? nil : trimmedLastDate,
                     lastCompletedOdometer: resolvedLastOdometer,
                     notes: trimmedDescription.isEmpty ? nil : trimmedDescription,
-                    notificationsEnabled: seed.notificationsEnabled
+                    notificationsEnabled: seed.notificationsEnabled,
+                    countdownDisplay: seed.countdownDisplay
                 ),
                 referenceDate: anchorDate
             )
@@ -378,7 +382,8 @@ public actor OpenDiffBackgroundWorker {
                 lastCompletedDate: date,
                 lastCompletedOdometer: odometer,
                 notes: rule.notes,
-                notificationsEnabled: rule.notificationsEnabled
+                notificationsEnabled: rule.notificationsEnabled,
+                countdownDisplay: rule.countdownDisplay
             ),
             referenceDate: referenceDate
         )

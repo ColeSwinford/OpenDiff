@@ -7,10 +7,10 @@ use std::process::ExitCode;
 use std::path::Path;
 
 use opendiff_core::{
-    DEFAULT_VEHICLE_COLOR_HEX, DEFAULT_VEHICLE_ICON, Database, DueStatus, ImportKind, NewFuelEntry,
-    NewLinkedMaintenanceRule, NewMaintenanceRule, NewModification, NewOdometerEntry,
-    NewServiceRecord, NewVehicle, OpenDiffError, ServiceKind, UpdateModification, Vehicle,
-    effective_unit_price_milliunits, parse_fuel_receipt, parse_fuel_receipt_blocks_json,
+    CountdownDisplay, DEFAULT_VEHICLE_COLOR_HEX, DEFAULT_VEHICLE_ICON, Database, DueStatus,
+    ImportKind, NewFuelEntry, NewLinkedMaintenanceRule, NewMaintenanceRule, NewModification,
+    NewOdometerEntry, NewServiceRecord, NewVehicle, OpenDiffError, ServiceKind, UpdateModification,
+    Vehicle, effective_unit_price_milliunits, parse_fuel_receipt, parse_fuel_receipt_blocks_json,
     today_iso_date, validate_iso_date,
 };
 
@@ -372,6 +372,7 @@ fn execute_command(
                 last_completed_odometer: Some(45_000),
                 notes: None,
                 notifications_enabled: true,
+                countdown_display: CountdownDisplay::Both,
             })?;
             let modification = db.create_modification(&NewModification {
                 vehicle_id: car.id,
@@ -1648,6 +1649,7 @@ fn parse_rule_command(args: &[&str]) -> Result<Command, CliError> {
             let mut last_completed_odometer = None;
             let mut notes = None;
             let mut notifications_enabled = true;
+            let mut countdown_display = CountdownDisplay::Both;
 
             let mut idx = 2;
             while idx < args.len() {
@@ -1677,6 +1679,10 @@ fn parse_rule_command(args: &[&str]) -> Result<Command, CliError> {
                     "--no-notifications" => {
                         notifications_enabled = false;
                     }
+                    "--countdown" => {
+                        let v = next_flag_value(args, &mut idx, "--countdown")?;
+                        countdown_display = CountdownDisplay::parse(v)?;
+                    }
                     other => {
                         return Err(CliError::Usage(format!(
                             "unknown option '{other}' for 'rule add'"
@@ -1695,6 +1701,7 @@ fn parse_rule_command(args: &[&str]) -> Result<Command, CliError> {
                 last_completed_odometer,
                 notes,
                 notifications_enabled,
+                countdown_display,
             }))
         }
         other => Err(CliError::Usage(format!(
@@ -1807,6 +1814,7 @@ fn parse_mod_command(args: &[&str]) -> Result<Command, CliError> {
                     interval_miles: parsed.interval_miles,
                     interval_months: parsed.interval_months,
                     notes: None,
+                    countdown_display: CountdownDisplay::Both,
                 })
             } else {
                 None
@@ -2190,6 +2198,7 @@ mod tests {
                     interval_miles: Some(30_000),
                     interval_months: Some(24),
                     notes: None,
+                    countdown_display: CountdownDisplay::Both,
                 }),
             }
         );
@@ -2290,7 +2299,7 @@ mod tests {
         out.clear();
         execute_command(&mut db, ":memory:", Command::Status, &mut out).expect("status");
         let status_text = String::from_utf8(out.clone()).expect("utf8");
-        assert!(status_text.contains("Schema Version:    7"));
+        assert!(status_text.contains("Schema Version:    8"));
         let fuel_no_odom = parse_args(&s(&[
             "fuel",
             "add",
@@ -2497,7 +2506,7 @@ mod tests {
         run_cli(&s(&["--db", &db_str, "status"]), &mut out).expect("cli status");
         let status_text = String::from_utf8(out.clone()).expect("utf8");
         assert!(status_text.contains("Journal Mode:      delete"));
-        assert!(status_text.contains("Schema Version:    7"));
+        assert!(status_text.contains("Schema Version:    8"));
         assert!(status_text.contains("Vehicles:          2"));
         assert!(status_text.contains("Service Records:   2"));
         assert!(status_text.contains("Modifications:     1"));
