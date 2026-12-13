@@ -302,6 +302,7 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .openDiffDismissKeyboardOnTap()
         .navigationTitle("Add Vehicle")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -717,6 +718,7 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .openDiffDismissKeyboardOnTap()
             .navigationTitle("Edit Schedule")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

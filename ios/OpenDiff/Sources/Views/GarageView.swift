@@ -748,6 +748,7 @@ private struct VehicleEditorSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .openDiffDismissKeyboardOnTap()
             .navigationTitle("Edit Vehicle")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

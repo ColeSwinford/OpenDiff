@@ -165,6 +165,7 @@ struct CsvImportSheet: View {
                     }
                 }
             }
+            .openDiffDismissKeyboardOnTap()
             .navigationTitle("LubeLogger Import")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

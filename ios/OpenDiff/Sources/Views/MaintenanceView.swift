@@ -472,6 +472,7 @@ private struct CompleteMaintenanceSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .openDiffDismissKeyboardOnTap()
             .navigationTitle("Log Completion")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -902,6 +903,7 @@ private struct MaintenanceRuleEditorSheet: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .openDiffDismissKeyboardOnTap()
         .navigationTitle(existingRule == nil ? "Add Maintenance Rule" : "Edit Maintenance Rule")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {

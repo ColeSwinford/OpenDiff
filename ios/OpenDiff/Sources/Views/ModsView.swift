@@ -574,6 +574,7 @@ private struct ModificationEditorSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .openDiffDismissKeyboardOnTap()
             .navigationTitle(existingModification == nil ? "Add Modification" : "Edit Modification")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

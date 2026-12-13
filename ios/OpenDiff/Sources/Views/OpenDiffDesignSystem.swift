@@ -423,6 +423,94 @@ extension View {
     ) -> some View {
         modifier(OpenDiffValidationHighlightModifier(isInvalid: isInvalid, message: message))
     }
+
+    func openDiffDismissKeyboardOnTap() -> some View {
+        background(
+            WindowKeyboardDismissInstaller()
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        )
+    }
+}
+
+private final class WindowKeyboardDismissTapGestureRecognizer: UITapGestureRecognizer, UIGestureRecognizerDelegate {
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+        addTarget(self, action: #selector(handleTap))
+    }
+
+    @objc private func handleTap() {
+        guard state == .ended else { return }
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldReceive touch: UITouch
+    ) -> Bool {
+        var currentView: UIView? = touch.view
+        while let view = currentView {
+            if view is UITextField || view is UITextView || view is UIButton {
+                return false
+            }
+            if view is UIControl && Self.hasNavigationBarAncestor(for: view) {
+                return false
+            }
+            currentView = view.superview
+        }
+        return true
+    }
+
+    private static func hasNavigationBarAncestor(for view: UIView) -> Bool {
+        var ancestor: UIView? = view.superview
+        while let current = ancestor {
+            if current is UINavigationBar {
+                return true
+            }
+            ancestor = current.superview
+        }
+        return false
+    }
+}
+
+private final class WindowKeyboardDismissInstallerView: UIView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        attachRecognizerIfNeeded()
+    }
+
+    func attachRecognizerIfNeeded() {
+        guard let window else { return }
+        let alreadyAttached = window.gestureRecognizers?.contains {
+            $0 is WindowKeyboardDismissTapGestureRecognizer
+        } ?? false
+        guard !alreadyAttached else { return }
+        window.addGestureRecognizer(WindowKeyboardDismissTapGestureRecognizer())
+    }
+}
+
+private struct WindowKeyboardDismissInstaller: UIViewRepresentable {
+    func makeUIView(context: Context) -> WindowKeyboardDismissInstallerView {
+        let view = WindowKeyboardDismissInstallerView(frame: .zero)
+        view.isHidden = true
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.accessibilityElementsHidden = true
+        return view
+    }
+
+    func updateUIView(_ uiView: WindowKeyboardDismissInstallerView, context: Context) {
+        uiView.attachRecognizerIfNeeded()
+    }
 }
 
 struct IsoDatePickerRow: View {

@@ -526,6 +526,7 @@ private struct ServiceRecordEditorSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .openDiffDismissKeyboardOnTap()
             .navigationTitle(navigationTitleText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -696,6 +697,7 @@ private struct EditOdometerEntrySheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .openDiffDismissKeyboardOnTap()
             .navigationTitle("Edit Odometer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -842,6 +842,8 @@ struct ReceiptScannerSheet: View {
             } else {
                 NavigationStack {
                     reviewFormBody
+                        .scrollDismissesKeyboard(.interactively)
+                        .openDiffDismissKeyboardOnTap()
                         .navigationTitle("Scan Pump or Receipt")
                         .navigationBarTitleDisplayMode(.inline)
                         .modifier(VisibleNavigationBarToolbarModifier())

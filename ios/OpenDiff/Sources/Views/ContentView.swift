@@ -80,6 +80,7 @@ struct ContentView: View {
                 }
             }
         }
+        .openDiffDismissKeyboardOnTap()
         .onChange(of: store.vehicles.count) { _, count in
             if count > 0 && !hasDismissedOnboarding {
                 hasDismissedOnboarding = true

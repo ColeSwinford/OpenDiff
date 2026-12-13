@@ -134,6 +134,7 @@ struct QuickOdometerSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .openDiffDismissKeyboardOnTap()
             .navigationTitle("Update Odometer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

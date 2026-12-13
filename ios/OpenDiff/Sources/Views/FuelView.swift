@@ -470,6 +470,7 @@ private struct AddFuelEntrySheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .openDiffDismissKeyboardOnTap()
             .navigationTitle(existingEntry == nil ? "Log Fuel" : "Edit Fuel")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
