@@ -69,14 +69,17 @@ struct MaintenanceView: View {
                                 )
                             } else {
                                 ForEach(store.maintenanceEvaluations, id: \.rule.id) { evaluation in
-                                    Button {
-                                        OpenDiffHaptics.selection()
-                                        completingRule = RuleEvaluationSheetItem(evaluation: evaluation)
+                                    NavigationLink {
+                                        MaintenanceRuleEditorSheet(
+                                            vehicleId: evaluation.rule.vehicleId,
+                                            existingRule: evaluation.rule,
+                                            onLogCompletion: { liveEval in
+                                                completingRule = RuleEvaluationSheetItem(evaluation: liveEval)
+                                            }
+                                        )
                                     } label: {
                                         MaintenanceEvaluationRow(evaluation: evaluation)
-                                            .contentShape(Rectangle())
                                     }
-                                    .tint(.primary)
                                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                         Button {
                                             OpenDiffHaptics.selection()
@@ -106,7 +109,7 @@ struct MaintenanceView: View {
                                         Button {
                                             completingRule = RuleEvaluationSheetItem(evaluation: evaluation)
                                         } label: {
-                                            Label("Complete Service", systemImage: "checkmark.circle")
+                                            Label("Log Completion", systemImage: "checkmark.circle")
                                         }
 
                                         Button {
@@ -172,7 +175,13 @@ struct MaintenanceView: View {
                 )
             }
             .navigationDestination(item: $editingRule) { item in
-                MaintenanceRuleEditorSheet(vehicleId: item.rule.vehicleId, existingRule: item.rule)
+                MaintenanceRuleEditorSheet(
+                    vehicleId: item.rule.vehicleId,
+                    existingRule: item.rule,
+                    onLogCompletion: { liveEval in
+                        completingRule = RuleEvaluationSheetItem(evaluation: liveEval)
+                    }
+                )
             }
         }
     }
@@ -320,8 +329,10 @@ private struct CompleteMaintenanceSheet: View {
     @State private var costText: String = ""
     @State private var notes: String = ""
     @State private var isSaving: Bool = false
+    @State private var hasAttemptedSave: Bool = false
     @State private var inlineError: String?
     @State private var isOdometerFocused: Bool = false
+    @State private var isCostFocused: Bool = false
     @FocusState private var isNotesFocused: Bool
 
     init(
@@ -335,6 +346,26 @@ private struct CompleteMaintenanceSheet: View {
 
     private var liveEvaluation: MaintenanceEvaluation {
         store.maintenanceEvaluations.first { $0.rule.id == evaluation.rule.id } ?? evaluation
+    }
+
+    private var odometerValidationError: String? {
+        let trimmed = odometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return "Required"
+        }
+        guard let odometer = Formatting.parseOdometer(trimmed), odometer >= 0 else {
+            return "Enter a valid whole number"
+        }
+        return nil
+    }
+
+    private var costValidationError: String? {
+        let trimmed = costText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let costCents = Formatting.parseCurrencyToCents(trimmed), costCents >= 0 else {
+            return "Enter a valid amount (e.g., 85.00)"
+        }
+        return nil
     }
 
     var body: some View {
@@ -398,12 +429,12 @@ private struct CompleteMaintenanceSheet: View {
                     .padding(.vertical, 2)
                 }
 
-                Section("Service Details") {
+                Section {
                     IsoDatePickerRow(title: "Date", isoDate: $date)
 
                     LabeledContent("Odometer (mi)") {
                         NumericTextField(
-                            placeholder: "Current mileage",
+                            placeholder: "Required",
                             text: $odometerText,
                             keyboardType: .numberPad,
                             textAlignment: .right,
@@ -411,37 +442,37 @@ private struct CompleteMaintenanceSheet: View {
                         )
                         .openDiffNumeric()
                     }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && odometerValidationError != nil,
+                        message: odometerValidationError
+                    )
 
                     LabeledContent("Cost (Optional)") {
                         NumericTextField(
                             placeholder: "0.00",
                             text: $costText,
                             keyboardType: .decimalPad,
-                            textAlignment: .right
+                            textAlignment: .right,
+                            isFocused: $isCostFocused
                         )
                         .openDiffNumeric()
                     }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && costValidationError != nil,
+                        message: costValidationError
+                    )
 
                     TextField("Notes (Optional)", text: $notes, axis: .vertical)
                         .lineLimit(2...)
                         .focused($isNotesFocused)
-                }
-
-                Section {
-                    NavigationLink {
-                        MaintenanceRuleEditorSheet(
-                            vehicleId: liveEvaluation.rule.vehicleId,
-                            existingRule: liveEvaluation.rule
-                        )
-                    } label: {
-                        Label("Edit Rule Schedule", systemImage: "slider.horizontal.3")
-                    }
+                } header: {
+                    Text("Service Details")
                 } footer: {
                     Text("Saving logs a service record under Logs → Service History and resets this rule's next due interval.")
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Complete Maintenance")
+            .navigationTitle("Log Completion")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -460,25 +491,37 @@ private struct CompleteMaintenanceSheet: View {
 
     private func clearFocus() {
         isOdometerFocused = false
+        isCostFocused = false
         isNotesFocused = false
         dismissKeyboard()
     }
 
     private func save() {
         guard !isSaving else { return }
-        clearFocus()
         inlineError = nil
 
-        guard let odometer = Formatting.parseOdometer(odometerText), odometer >= 0 else {
-            inlineError = "Enter a valid odometer reading."
-            isOdometerFocused = true
+        if odometerValidationError != nil || costValidationError != nil {
+            hasAttemptedSave = true
+            isNotesFocused = false
+            if odometerValidationError != nil {
+                isCostFocused = false
+                isOdometerFocused = true
+            } else {
+                isOdometerFocused = false
+                isCostFocused = true
+            }
+            OpenDiffHaptics.warning()
             return
         }
 
-        guard let costCents = Formatting.parseCurrencyToCents(costText), costCents >= 0 else {
-            inlineError = "Enter a valid non-negative cost or leave blank."
+        guard let odometer = Formatting.parseOdometer(odometerText), odometer >= 0,
+              let costCents = Formatting.parseCurrencyToCents(costText), costCents >= 0 else {
+            hasAttemptedSave = true
+            OpenDiffHaptics.warning()
             return
         }
+
+        clearFocus()
 
         let rule = liveEvaluation.rule
         let trimmedDate = date.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -500,6 +543,7 @@ private struct CompleteMaintenanceSheet: View {
             } catch {
                 isSaving = false
                 inlineError = store.describeError(error)
+                OpenDiffHaptics.error()
             }
         }
     }
@@ -517,6 +561,7 @@ private struct MaintenanceRuleEditorSheet: View {
 
     let vehicleId: Int64
     let existingRule: MaintenanceRule?
+    let onLogCompletion: ((MaintenanceEvaluation) -> Void)?
 
     @State private var name: String
     @State private var intervalOdometerText: String
@@ -529,12 +574,21 @@ private struct MaintenanceRuleEditorSheet: View {
     @State private var countdownDisplay: CountdownDisplay
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @State private var isSaving: Bool = false
+    @State private var hasAttemptedSave: Bool = false
     @State private var inlineError: String?
+    @State private var isIntervalOdometerFocused: Bool = false
+    @State private var isIntervalDaysFocused: Bool = false
+    @State private var isLastCompletedOdometerFocused: Bool = false
     @FocusState private var focusedField: FocusField?
 
-    init(vehicleId: Int64, existingRule: MaintenanceRule?) {
+    init(
+        vehicleId: Int64,
+        existingRule: MaintenanceRule?,
+        onLogCompletion: ((MaintenanceEvaluation) -> Void)? = nil
+    ) {
         self.vehicleId = vehicleId
         self.existingRule = existingRule
+        self.onLogCompletion = onLogCompletion
         _name = State(initialValue: existingRule?.name ?? "")
         _intervalOdometerText = State(initialValue: existingRule?.intervalOdometer.map(String.init) ?? "")
         _intervalDaysText = State(initialValue: existingRule?.intervalDays.map(String.init) ?? "")
@@ -563,6 +617,11 @@ private struct MaintenanceRuleEditorSheet: View {
         _countdownDisplay = State(initialValue: initialDisplay)
     }
 
+    private var liveEvaluation: MaintenanceEvaluation? {
+        guard let existingRule else { return nil }
+        return store.maintenanceEvaluations.first { $0.rule.id == existingRule.id }
+    }
+
     private var hasValidOdometerInterval: Bool {
         let trimmed = intervalOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let parsed = Formatting.parseOdometer(trimmed) else {
@@ -577,6 +636,49 @@ private struct MaintenanceRuleEditorSheet: View {
             return false
         }
         return parsed > 0
+    }
+
+    private var nameValidationError: String? {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Required" : nil
+    }
+
+    private var intervalOdometerValidationError: String? {
+        let trimmedOdom = intervalOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDays = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedOdom.isEmpty {
+            guard let parsed = Formatting.parseOdometer(trimmedOdom), parsed > 0 else {
+                return "Enter a positive whole number"
+            }
+            return nil
+        }
+        if trimmedDays.isEmpty {
+            return "Enter a mileage or time interval"
+        }
+        return nil
+    }
+
+    private var intervalDaysValidationError: String? {
+        let trimmedOdom = intervalOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDays = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedDays.isEmpty {
+            guard let parsed = Int64(trimmedDays), parsed > 0 else {
+                return "Enter a positive whole number"
+            }
+            return nil
+        }
+        if trimmedOdom.isEmpty {
+            return "Enter a mileage or time interval"
+        }
+        return nil
+    }
+
+    private var lastCompletedOdometerValidationError: String? {
+        let trimmed = lastCompletedOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let parsed = Formatting.parseOdometer(trimmed), parsed >= 0 else {
+            return "Enter a valid whole number"
+        }
+        return nil
     }
 
     private func syncCountdownDisplay(previousBoth: Bool, hasOdometer: Bool, hasDays: Bool) {
@@ -614,11 +716,82 @@ private struct MaintenanceRuleEditorSheet: View {
                 }
             }
 
+            if let liveEvaluation, let onLogCompletion {
+                Section("Status") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Text(liveEvaluation.rule.name)
+                                .font(.headline)
+                                .lineLimit(1)
+                            Spacer()
+                            DueStatusBadge(status: liveEvaluation.status)
+                        }
+
+                        let countdown = Formatting.visibleCountdownMetrics(for: liveEvaluation)
+                        if !countdown.isEmpty {
+                            HStack(spacing: 16) {
+                                if let odomRemaining = countdown.odometerRemaining {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "gauge")
+                                        Text(Formatting.maintenanceOdometerCountdown(odomRemaining))
+                                            .openDiffNumeric()
+                                    }
+                                    .foregroundStyle(odomRemaining <= 0 ? .red : .secondary)
+                                    .lineLimit(1)
+                                }
+                                if let daysRemaining = countdown.daysRemaining {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "calendar")
+                                        Text(Formatting.maintenanceDaysCountdown(daysRemaining))
+                                            .openDiffNumeric()
+                                    }
+                                    .foregroundStyle(daysRemaining <= 0 ? .red : .secondary)
+                                    .lineLimit(1)
+                                }
+                            }
+                            .font(.subheadline)
+                        }
+
+                        if liveEvaluation.dueOdometer != nil || liveEvaluation.dueDate != nil {
+                            HStack(spacing: 12) {
+                                if let dueOdometer = liveEvaluation.dueOdometer {
+                                    Text("Due at \(Formatting.odometer(dueOdometer))")
+                                        .lineLimit(1)
+                                        .openDiffNumeric()
+                                }
+                                if let dueDate = liveEvaluation.dueDate {
+                                    Text("Due on \(dueDate)")
+                                        .lineLimit(1)
+                                        .openDiffNumeric()
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+
+                    Button {
+                        clearFocus()
+                        OpenDiffHaptics.selection()
+                        onLogCompletion(liveEvaluation)
+                    } label: {
+                        Label("Log Completion", systemImage: "checkmark.circle.fill")
+                            .fontWeight(.semibold)
+                    }
+                }
+            }
+
             Section("Rule") {
                 TextField("Name (e.g., Oil Change)", text: $name, axis: .vertical)
                     .lineLimit(1...)
                     .focused($focusedField, equals: .name)
-                TextField("Notes", text: $notes, axis: .vertical)
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && nameValidationError != nil,
+                        message: nameValidationError
+                    )
+
+                TextField("Notes (Optional)", text: $notes, axis: .vertical)
                     .lineLimit(2...)
                     .focused($focusedField, equals: .notes)
             }
@@ -629,20 +802,30 @@ private struct MaintenanceRuleEditorSheet: View {
                         placeholder: "e.g., 5,000",
                         text: $intervalOdometerText,
                         keyboardType: .numberPad,
-                        textAlignment: .right
+                        textAlignment: .right,
+                        isFocused: $isIntervalOdometerFocused
                     )
                     .openDiffNumeric()
                 }
+                .openDiffValidationHighlight(
+                    isInvalid: hasAttemptedSave && intervalOdometerValidationError != nil,
+                    message: intervalOdometerValidationError
+                )
 
                 LabeledContent("Time Interval (days)") {
                     NumericTextField(
                         placeholder: "e.g., 180",
                         text: $intervalDaysText,
                         keyboardType: .numberPad,
-                        textAlignment: .right
+                        textAlignment: .right,
+                        isFocused: $isIntervalDaysFocused
                     )
                     .openDiffNumeric()
                 }
+                .openDiffValidationHighlight(
+                    isInvalid: hasAttemptedSave && intervalDaysValidationError != nil,
+                    message: intervalDaysValidationError
+                )
 
                 if hasValidOdometerInterval && hasValidDaysInterval {
                     VStack(alignment: .leading, spacing: 8) {
@@ -660,7 +843,7 @@ private struct MaintenanceRuleEditorSheet: View {
                 }
             }
 
-            Section("Last Completed Baseline") {
+            Section("Last Completed Baseline (Optional)") {
                 OptionalIsoDatePickerRow(
                     toggleTitle: "Set Last Completed Date",
                     dateTitle: "Last Date",
@@ -673,10 +856,15 @@ private struct MaintenanceRuleEditorSheet: View {
                         placeholder: "Optional",
                         text: $lastCompletedOdometerText,
                         keyboardType: .numberPad,
-                        textAlignment: .right
+                        textAlignment: .right,
+                        isFocused: $isLastCompletedOdometerFocused
                     )
                     .openDiffNumeric()
                 }
+                .openDiffValidationHighlight(
+                    isInvalid: hasAttemptedSave && lastCompletedOdometerValidationError != nil,
+                    message: lastCompletedOdometerValidationError
+                )
             }
 
             Section {
@@ -747,8 +935,7 @@ private struct MaintenanceRuleEditorSheet: View {
             if existingRule == nil {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        focusedField = nil
-                        dismissKeyboard()
+                        clearFocus()
                         dismiss()
                     }
                 }
@@ -760,46 +947,62 @@ private struct MaintenanceRuleEditorSheet: View {
         }
     }
 
+    private func clearFocus() {
+        focusedField = nil
+        isIntervalOdometerFocused = false
+        isIntervalDaysFocused = false
+        isLastCompletedOdometerFocused = false
+        dismissKeyboard()
+    }
+
     private func save() {
         guard !isSaving else { return }
-        focusedField = nil
-        dismissKeyboard()
         inlineError = nil
 
-        let intervalOdom: Int64?
+        let hasValidationFailure = nameValidationError != nil
+            || intervalOdometerValidationError != nil
+            || intervalDaysValidationError != nil
+            || lastCompletedOdometerValidationError != nil
+
+        if hasValidationFailure {
+            hasAttemptedSave = true
+            if nameValidationError != nil {
+                isIntervalOdometerFocused = false
+                isIntervalDaysFocused = false
+                isLastCompletedOdometerFocused = false
+                focusedField = .name
+            } else if intervalOdometerValidationError != nil {
+                focusedField = nil
+                isIntervalDaysFocused = false
+                isLastCompletedOdometerFocused = false
+                isIntervalOdometerFocused = true
+            } else if intervalDaysValidationError != nil {
+                focusedField = nil
+                isIntervalOdometerFocused = false
+                isLastCompletedOdometerFocused = false
+                isIntervalDaysFocused = true
+            } else {
+                focusedField = nil
+                isIntervalOdometerFocused = false
+                isIntervalDaysFocused = false
+                isLastCompletedOdometerFocused = true
+            }
+            OpenDiffHaptics.warning()
+            return
+        }
+
         let trimmedIntervalOdom = intervalOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedIntervalOdom.isEmpty {
-            intervalOdom = nil
-        } else if let parsed = Formatting.parseOdometer(trimmedIntervalOdom) {
-            intervalOdom = parsed
-        } else {
-            inlineError = "Odometer interval must be a whole number."
-            return
-        }
+        let intervalOdom: Int64? = trimmedIntervalOdom.isEmpty ? nil : Formatting.parseOdometer(trimmedIntervalOdom)
 
-        let intervalDays: Int64?
         let trimmedIntervalDays = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedIntervalDays.isEmpty {
-            intervalDays = nil
-        } else if let parsed = Int64(trimmedIntervalDays) {
-            intervalDays = parsed
-        } else {
-            inlineError = "Days interval must be a whole number."
-            return
-        }
+        let intervalDays: Int64? = trimmedIntervalDays.isEmpty ? nil : Int64(trimmedIntervalDays)
 
-        let lastOdom: Int64?
         let trimmedLastOdom = lastCompletedOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedLastOdom.isEmpty {
-            lastOdom = nil
-        } else if let parsed = Formatting.parseOdometer(trimmedLastOdom) {
-            lastOdom = parsed
-        } else {
-            inlineError = "Last completed odometer must be a whole number."
-            return
-        }
+        let lastOdom: Int64? = trimmedLastOdom.isEmpty ? nil : Formatting.parseOdometer(trimmedLastOdom)
 
-        let ruleName = name
+        clearFocus()
+
+        let ruleName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedDate: String? = hasLastCompletedDate
             ? lastCompletedDate.trimmingCharacters(in: .whitespacesAndNewlines)
             : nil
@@ -855,6 +1058,7 @@ private struct MaintenanceRuleEditorSheet: View {
             } catch {
                 isSaving = false
                 inlineError = store.describeError(error)
+                OpenDiffHaptics.error()
             }
         }
     }

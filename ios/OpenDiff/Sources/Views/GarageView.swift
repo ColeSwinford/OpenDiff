@@ -145,7 +145,7 @@ struct GarageView: View {
                             Image(systemName: "pencil")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
@@ -328,10 +328,12 @@ struct GarageView: View {
                     OpenDiffHaptics.success()
                 } catch {
                     jsonImportError = store.describeError(error)
+                    OpenDiffHaptics.error()
                 }
             }
         case let .failure(error):
             jsonImportError = store.describeError(error)
+            OpenDiffHaptics.error()
         }
     }
 }
@@ -641,7 +643,9 @@ private struct VehicleEditorSheet: View {
     @State private var licensePlate: String
     @State private var notes: String
     @State private var isSaving: Bool = false
+    @State private var hasAttemptedSave: Bool = false
     @State private var inlineError: String?
+    @State private var isYearFocused: Bool = false
     @FocusState private var focusedField: FocusField?
 
     init(vehicle: Vehicle) {
@@ -654,6 +658,23 @@ private struct VehicleEditorSheet: View {
         _vin = State(initialValue: vehicle.vin ?? "")
         _licensePlate = State(initialValue: vehicle.licensePlate ?? "")
         _notes = State(initialValue: vehicle.notes ?? "")
+    }
+
+    private var yearValidationError: String? {
+        let trimmed = yearText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard Int32(trimmed) != nil else {
+            return "Enter a valid whole year"
+        }
+        return nil
+    }
+
+    private var makeValidationError: String? {
+        make.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Required" : nil
+    }
+
+    private var modelValidationError: String? {
+        model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Required" : nil
     }
 
     var body: some View {
@@ -678,21 +699,34 @@ private struct VehicleEditorSheet: View {
 
                 Section("Vehicle or Equipment") {
                     NumericTextField(
-                        placeholder: "Year (optional for equipment)",
+                        placeholder: "Year (Optional for Equipment)",
                         text: $yearText,
-                        keyboardType: .numberPad
+                        keyboardType: .numberPad,
+                        isFocused: $isYearFocused
                     )
                     .openDiffNumeric()
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && yearValidationError != nil,
+                        message: yearValidationError
+                    )
 
                     TextField("Make (e.g., Subaru, Honda)", text: $make)
                         .textInputAutocapitalization(.words)
                         .submitLabel(.done)
                         .focused($focusedField, equals: .make)
+                        .openDiffValidationHighlight(
+                            isInvalid: hasAttemptedSave && makeValidationError != nil,
+                            message: makeValidationError
+                        )
 
                     TextField("Model (e.g., Outback, HRX217)", text: $model)
                         .textInputAutocapitalization(.words)
                         .submitLabel(.done)
                         .focused($focusedField, equals: .model)
+                        .openDiffValidationHighlight(
+                            isInvalid: hasAttemptedSave && modelValidationError != nil,
+                            message: modelValidationError
+                        )
                 }
 
                 Section("Details (Optional)") {
@@ -719,8 +753,7 @@ private struct VehicleEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        focusedField = nil
-                        dismissKeyboard()
+                        clearFocus()
                         dismiss()
                     }
                 }
@@ -732,25 +765,37 @@ private struct VehicleEditorSheet: View {
         }
     }
 
+    private func clearFocus() {
+        focusedField = nil
+        isYearFocused = false
+        dismissKeyboard()
+    }
+
     private func save() {
         guard !isSaving else { return }
-        focusedField = nil
-        dismissKeyboard()
         inlineError = nil
 
-        let trimmedYear = yearText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedYear: Int32?
-        if trimmedYear.isEmpty {
-            parsedYear = nil
-        } else if let value = Int32(trimmedYear) {
-            parsedYear = value
-        } else {
-            inlineError = "Year must be a whole number or left blank."
+        if yearValidationError != nil || makeValidationError != nil || modelValidationError != nil {
+            hasAttemptedSave = true
+            isYearFocused = false
+            if yearValidationError != nil {
+                focusedField = nil
+                isYearFocused = true
+            } else if makeValidationError != nil {
+                focusedField = .make
+            } else {
+                focusedField = .model
+            }
+            OpenDiffHaptics.warning()
             return
         }
 
-        let makeValue = make
-        let modelValue = model
+        clearFocus()
+
+        let trimmedYear = yearText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedYear: Int32? = trimmedYear.isEmpty ? nil : Int32(trimmedYear)
+        let makeValue = make.trimmingCharacters(in: .whitespacesAndNewlines)
+        let modelValue = model.trimmingCharacters(in: .whitespacesAndNewlines)
         let plateValue = licensePlate.trimmingCharacters(in: .whitespacesAndNewlines)
         let vinValue = vin.trimmingCharacters(in: .whitespacesAndNewlines)
         let notesValue = notes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -779,6 +824,7 @@ private struct VehicleEditorSheet: View {
             } catch {
                 isSaving = false
                 inlineError = store.describeError(error)
+                OpenDiffHaptics.error()
             }
         }
     }

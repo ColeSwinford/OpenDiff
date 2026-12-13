@@ -265,6 +265,8 @@ struct OcrCandidateChipsBar: View {
                                         )
                                 )
                                 .clipShape(Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
@@ -852,13 +854,7 @@ struct ReceiptScannerSheet: View {
                                     dismiss()
                                 }
                             }
-                            ToolbarItemGroup(placement: .confirmationAction) {
-                                if capturedPreviewImage != nil || hasCompletedScan {
-                                    Button("Retake") {
-                                        retakePhoto()
-                                    }
-                                    .disabled(isRecognizing)
-                                }
+                            ToolbarItem(placement: .confirmationAction) {
                                 Button("Use Values") {
                                     applyDraftAndDismiss()
                                 }

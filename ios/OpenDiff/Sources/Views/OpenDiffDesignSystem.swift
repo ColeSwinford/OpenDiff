@@ -18,6 +18,20 @@ enum OpenDiffHaptics {
     }
 
     @MainActor
+    static func warning() {
+        let generator = UINotificationFeedbackGenerator()
+        generator.prepare()
+        generator.notificationOccurred(.warning)
+    }
+
+    @MainActor
+    static func error() {
+        let generator = UINotificationFeedbackGenerator()
+        generator.prepare()
+        generator.notificationOccurred(.error)
+    }
+
+    @MainActor
     static func selection() {
         let generator = UISelectionFeedbackGenerator()
         generator.prepare()
@@ -351,6 +365,35 @@ private struct OpenDiffClearGlassModifier<S: InsettableShape>: ViewModifier {
     }
 }
 
+private struct OpenDiffValidationHighlightModifier: ViewModifier {
+    let isInvalid: Bool
+    let message: String?
+
+    func body(content: Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            content
+                .padding(.horizontal, isInvalid ? 8 : 0)
+                .padding(.vertical, isInvalid ? 6 : 0)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isInvalid ? Color.red.opacity(0.08) : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(isInvalid ? Color.red.opacity(0.55) : Color.clear, lineWidth: 1)
+                )
+
+            if isInvalid, let message, !message.isEmpty {
+                Label(message, systemImage: "exclamationmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: isInvalid)
+    }
+}
+
 extension View {
     func openDiffGlass<S: InsettableShape>(
         in shape: S,
@@ -372,6 +415,13 @@ extension View {
         self
             .monospacedDigit()
             .contentTransition(.numericText())
+    }
+
+    func openDiffValidationHighlight(
+        isInvalid: Bool,
+        message: String? = "Required"
+    ) -> some View {
+        modifier(OpenDiffValidationHighlightModifier(isInvalid: isInvalid, message: message))
     }
 }
 

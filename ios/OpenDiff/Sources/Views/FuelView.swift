@@ -275,10 +275,14 @@ private struct AddFuelEntrySheet: View {
     @State private var missedFillUp: Bool
     @State private var notes: String
     @State private var isSaving: Bool = false
+    @State private var hasAttemptedSave: Bool = false
     @State private var inlineError: String?
     @State private var isShowingScanner = false
     @State private var scannedDraft: ScannedFuelDraft?
     @State private var candidateTarget: OcrCandidateRole = .total
+    @State private var isOdometerFocused: Bool = false
+    @State private var isFuelFocused: Bool = false
+    @State private var isCostFocused: Bool = false
     @FocusState private var isNotesFocused: Bool
     #if DEBUG
     @State private var copiedDebugLayoutJson = false
@@ -304,6 +308,37 @@ private struct AddFuelEntrySheet: View {
 
     private var currentFuelMilliunits: Int64? {
         Formatting.parseDecimalToMilliunits(fuelText)
+    }
+
+    private var odometerValidationError: String? {
+        let trimmed = odometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let parsed = Formatting.parseOdometer(trimmed), parsed >= 0 else {
+            return "Enter a valid whole number"
+        }
+        return nil
+    }
+
+    private var fuelValidationError: String? {
+        let trimmed = fuelText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return "Required"
+        }
+        guard let parsed = Formatting.parseDecimalToMilliunits(trimmed), parsed > 0 else {
+            return "Enter a valid fuel quantity"
+        }
+        return nil
+    }
+
+    private var costValidationError: String? {
+        let trimmed = costText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return "Required"
+        }
+        guard let parsed = Formatting.parseCurrencyToCents(trimmed), parsed >= 0 else {
+            return "Enter a valid amount (e.g., 42.50)"
+        }
+        return nil
     }
 
     private var liveEffectivePriceMilliunits: Int64? {
@@ -382,21 +417,30 @@ private struct AddFuelEntrySheet: View {
                         placeholder: "Optional (e.g., 45120)",
                         text: $odometerText,
                         keyboardType: .numberPad,
-                        badge: nil
+                        isFocused: $isOdometerFocused,
+                        badge: nil,
+                        isInvalid: hasAttemptedSave && odometerValidationError != nil,
+                        validationMessage: odometerValidationError
                     )
                     badgedFieldRow(
                         label: "Fuel Consumed (gal)",
                         placeholder: "e.g., 12.450",
                         text: $fuelText,
                         keyboardType: .decimalPad,
-                        badge: scannedDraft?.volumeSource
+                        isFocused: $isFuelFocused,
+                        badge: scannedDraft?.volumeSource,
+                        isInvalid: hasAttemptedSave && fuelValidationError != nil,
+                        validationMessage: fuelValidationError
                     )
                     badgedFieldRow(
                         label: "Total Cost ($)",
                         placeholder: "e.g., 42.50",
                         text: $costText,
                         keyboardType: .decimalPad,
-                        badge: scannedDraft?.totalCostSource
+                        isFocused: $isCostFocused,
+                        badge: scannedDraft?.totalCostSource,
+                        isInvalid: hasAttemptedSave && costValidationError != nil,
+                        validationMessage: costValidationError
                     )
 
                     if let effectivePrice = liveEffectivePriceMilliunits {
@@ -431,8 +475,7 @@ private struct AddFuelEntrySheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        isNotesFocused = false
-                        dismissKeyboard()
+                        clearFocus()
                         dismiss()
                     }
                 }
@@ -449,13 +492,24 @@ private struct AddFuelEntrySheet: View {
         }
     }
 
+    private func clearFocus() {
+        isOdometerFocused = false
+        isFuelFocused = false
+        isCostFocused = false
+        isNotesFocused = false
+        dismissKeyboard()
+    }
+
     @ViewBuilder
     private func badgedFieldRow(
         label: String,
         placeholder: String,
         text: Binding<String>,
         keyboardType: UIKeyboardType,
-        badge: ScanFieldBadgeKind?
+        isFocused: Binding<Bool>,
+        badge: ScanFieldBadgeKind?,
+        isInvalid: Bool,
+        validationMessage: String?
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if let badge {
@@ -471,11 +525,16 @@ private struct AddFuelEntrySheet: View {
             NumericTextField(
                 placeholder: badge == nil ? label : placeholder,
                 text: text,
-                keyboardType: keyboardType
+                keyboardType: keyboardType,
+                isFocused: isFocused
             )
             .openDiffNumeric()
         }
         .padding(.vertical, 2)
+        .openDiffValidationHighlight(
+            isInvalid: isInvalid,
+            message: validationMessage
+        )
     }
 
     @ViewBuilder
@@ -537,29 +596,36 @@ private struct AddFuelEntrySheet: View {
 
     private func save() {
         guard !isSaving else { return }
-        isNotesFocused = false
-        dismissKeyboard()
         inlineError = nil
 
-        let trimmedOdometer = odometerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let odometer: Int64?
-        if trimmedOdometer.isEmpty {
-            odometer = nil
-        } else if let parsedOdometer = Formatting.parseOdometer(trimmedOdometer) {
-            odometer = parsedOdometer
-        } else {
-            inlineError = "Enter a valid whole odometer reading or leave blank."
+        if odometerValidationError != nil || fuelValidationError != nil || costValidationError != nil {
+            hasAttemptedSave = true
+            isNotesFocused = false
+            isOdometerFocused = false
+            isFuelFocused = false
+            isCostFocused = false
+            if odometerValidationError != nil {
+                isOdometerFocused = true
+            } else if fuelValidationError != nil {
+                isFuelFocused = true
+            } else {
+                isCostFocused = true
+            }
+            OpenDiffHaptics.warning()
             return
         }
 
-        guard let fuelMilliunits = Formatting.parseDecimalToMilliunits(fuelText) else {
-            inlineError = "Enter a valid fuel quantity (up to 3 decimal places)."
+        let trimmedOdometer = odometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let odometer: Int64? = trimmedOdometer.isEmpty ? nil : Formatting.parseOdometer(trimmedOdometer)
+
+        guard let fuelMilliunits = Formatting.parseDecimalToMilliunits(fuelText), fuelMilliunits > 0,
+              let costCents = Formatting.parseCurrencyToCents(costText), costCents >= 0 else {
+            hasAttemptedSave = true
+            OpenDiffHaptics.warning()
             return
         }
-        guard let costCents = Formatting.parseCurrencyToCents(costText) else {
-            inlineError = "Enter a valid cost (e.g., 42.50)."
-            return
-        }
+
+        clearFocus()
 
         let trimmedDate = date.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -602,6 +668,7 @@ private struct AddFuelEntrySheet: View {
             } catch {
                 isSaving = false
                 inlineError = store.describeError(error)
+                OpenDiffHaptics.error()
             }
         }
     }

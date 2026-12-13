@@ -268,6 +268,7 @@ struct CsvImportSheet: View {
             } catch {
                 importSummary = nil
                 inlineError = store.describeError(error)
+                OpenDiffHaptics.error()
             }
         }
     }

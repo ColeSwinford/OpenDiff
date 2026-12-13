@@ -11,6 +11,7 @@ struct QuickOdometerSheet: View {
     @State private var date: String = todayIsoDate()
     @State private var notes: String = ""
     @State private var isSaving: Bool = false
+    @State private var hasAttemptedSave: Bool = false
     @State private var inlineError: String?
     @State private var isOdometerFocused: Bool = false
     @State private var didRequestInitialFocus: Bool = false
@@ -29,6 +30,17 @@ struct QuickOdometerSheet: View {
             return nil
         }
         return value
+    }
+
+    private var odometerValidationError: String? {
+        let trimmed = odometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return "Required"
+        }
+        guard let value = Formatting.parseOdometer(trimmed), value > 0 else {
+            return "Enter a positive whole number"
+        }
+        return nil
     }
 
     private var positiveDelta: Int64? {
@@ -84,7 +96,7 @@ struct QuickOdometerSheet: View {
                 Section("New Reading") {
                     HStack(spacing: 8) {
                         NumericTextField(
-                            placeholder: "Odometer",
+                            placeholder: "Odometer (mi)",
                             text: $odometerText,
                             keyboardType: .numberPad,
                             isFocused: $isOdometerFocused
@@ -100,6 +112,10 @@ struct QuickOdometerSheet: View {
                             .openDiffNumeric()
                         }
                     }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && odometerValidationError != nil,
+                        message: odometerValidationError
+                    )
 
                     if isLowerThanCurrent, let currentOdometer {
                         Label(
@@ -133,7 +149,7 @@ struct QuickOdometerSheet: View {
                     Button("Save") {
                         save()
                     }
-                    .disabled(parsedPositiveOdometer == nil || isSaving)
+                    .disabled(isSaving)
                 }
             }
             .onAppear {
@@ -149,16 +165,19 @@ struct QuickOdometerSheet: View {
 
     private func save() {
         guard !isSaving else { return }
-        isOdometerFocused = false
-        isNotesFocused = false
-        dismissKeyboard()
         inlineError = nil
 
         guard let odometer = parsedPositiveOdometer else {
-            inlineError = "Enter a valid positive odometer reading."
+            hasAttemptedSave = true
+            isNotesFocused = false
             isOdometerFocused = true
+            OpenDiffHaptics.warning()
             return
         }
+
+        isOdometerFocused = false
+        isNotesFocused = false
+        dismissKeyboard()
 
         let trimmedDate = date.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -179,6 +198,7 @@ struct QuickOdometerSheet: View {
             } catch {
                 isSaving = false
                 inlineError = store.describeError(error)
+                OpenDiffHaptics.error()
             }
         }
     }

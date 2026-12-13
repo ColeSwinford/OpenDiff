@@ -392,7 +392,10 @@ private struct ServiceRecordEditorSheet: View {
     @State private var category: String
     @State private var notes: String
     @State private var isSaving: Bool = false
+    @State private var hasAttemptedSave: Bool = false
     @State private var inlineError: String?
+    @State private var isOdometerFocused: Bool = false
+    @State private var isCostFocused: Bool = false
     @FocusState private var focusedField: FocusField?
 
     init(vehicleId: Int64, existingRecord: ServiceRecord?, initialKind: ServiceKind = .service) {
@@ -414,6 +417,30 @@ private struct ServiceRecordEditorSheet: View {
             return kind == .repair ? "Edit Repair" : "Edit Service"
         }
         return kind == .repair ? "Add Repair" : "Add Service"
+    }
+
+    private var descriptionValidationError: String? {
+        descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Required" : nil
+    }
+
+    private var odometerValidationError: String? {
+        let trimmed = odometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return "Required"
+        }
+        guard let odometer = Formatting.parseOdometer(trimmed), odometer >= 0 else {
+            return "Enter a valid whole number"
+        }
+        return nil
+    }
+
+    private var costValidationError: String? {
+        let trimmed = costText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let costCents = Formatting.parseCurrencyToCents(trimmed), costCents >= 0 else {
+            return "Enter a valid amount (e.g., 85.00)"
+        }
+        return nil
     }
 
     var body: some View {
@@ -445,6 +472,10 @@ private struct ServiceRecordEditorSheet: View {
                     )
                     .lineLimit(1...)
                     .focused($focusedField, equals: .description)
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && descriptionValidationError != nil,
+                        message: descriptionValidationError
+                    )
 
                     IsoDatePickerRow(title: "Date", isoDate: $date)
 
@@ -453,20 +484,30 @@ private struct ServiceRecordEditorSheet: View {
                             placeholder: "Required",
                             text: $odometerText,
                             keyboardType: .numberPad,
-                            textAlignment: .right
+                            textAlignment: .right,
+                            isFocused: $isOdometerFocused
                         )
                         .openDiffNumeric()
                     }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && odometerValidationError != nil,
+                        message: odometerValidationError
+                    )
 
-                    LabeledContent("Cost ($)") {
+                    LabeledContent("Cost (Optional)") {
                         NumericTextField(
-                            placeholder: "e.g., 85.00",
+                            placeholder: "0.00",
                             text: $costText,
                             keyboardType: .decimalPad,
-                            textAlignment: .right
+                            textAlignment: .right,
+                            isFocused: $isCostFocused
                         )
                         .openDiffNumeric()
                     }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && costValidationError != nil,
+                        message: costValidationError
+                    )
                 }
 
                 Section("Details (Optional)") {
@@ -490,8 +531,7 @@ private struct ServiceRecordEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        focusedField = nil
-                        dismissKeyboard()
+                        clearFocus()
                         dismiss()
                     }
                 }
@@ -503,23 +543,47 @@ private struct ServiceRecordEditorSheet: View {
         }
     }
 
+    private func clearFocus() {
+        focusedField = nil
+        isOdometerFocused = false
+        isCostFocused = false
+        dismissKeyboard()
+    }
+
     private func save() {
         guard !isSaving else { return }
-        focusedField = nil
-        dismissKeyboard()
         inlineError = nil
 
-        guard let odometer = Formatting.parseOdometer(odometerText) else {
-            inlineError = "Enter a valid whole odometer reading."
-            return
-        }
-        guard let costCents = Formatting.parseCurrencyToCents(costText) else {
-            inlineError = "Enter a valid cost (e.g., 85.00)."
+        if descriptionValidationError != nil || odometerValidationError != nil || costValidationError != nil {
+            hasAttemptedSave = true
+            if descriptionValidationError != nil {
+                isOdometerFocused = false
+                isCostFocused = false
+                focusedField = .description
+            } else if odometerValidationError != nil {
+                focusedField = nil
+                isCostFocused = false
+                isOdometerFocused = true
+            } else {
+                focusedField = nil
+                isOdometerFocused = false
+                isCostFocused = true
+            }
+            OpenDiffHaptics.warning()
             return
         }
 
+        guard let odometer = Formatting.parseOdometer(odometerText), odometer >= 0,
+              let costCents = Formatting.parseCurrencyToCents(costText), costCents >= 0 else {
+            hasAttemptedSave = true
+            OpenDiffHaptics.warning()
+            return
+        }
+
+        clearFocus()
+
         let trimmedDate = date.trimmingCharacters(in: .whitespacesAndNewlines)
-        let descriptionValue = descriptionText
+        let descriptionValue = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedCategory = category.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -558,6 +622,7 @@ private struct ServiceRecordEditorSheet: View {
             } catch {
                 isSaving = false
                 inlineError = store.describeError(error)
+                OpenDiffHaptics.error()
             }
         }
     }
@@ -573,6 +638,7 @@ private struct EditOdometerEntrySheet: View {
     @State private var date: String
     @State private var notes: String
     @State private var isSaving: Bool = false
+    @State private var hasAttemptedSave: Bool = false
     @State private var inlineError: String?
     @State private var isOdometerFocused: Bool = false
     @FocusState private var isNotesFocused: Bool
@@ -582,6 +648,17 @@ private struct EditOdometerEntrySheet: View {
         _odometerText = State(initialValue: String(entry.odometer))
         _date = State(initialValue: entry.date)
         _notes = State(initialValue: entry.notes ?? "")
+    }
+
+    private var odometerValidationError: String? {
+        let trimmed = odometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return "Required"
+        }
+        guard let odometer = Formatting.parseOdometer(trimmed), odometer >= 0 else {
+            return "Enter a valid whole number"
+        }
+        return nil
     }
 
     var body: some View {
@@ -606,6 +683,10 @@ private struct EditOdometerEntrySheet: View {
                         )
                         .openDiffNumeric()
                     }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && odometerValidationError != nil,
+                        message: odometerValidationError
+                    )
 
                     IsoDatePickerRow(title: "Date", isoDate: $date)
 
@@ -636,16 +717,27 @@ private struct EditOdometerEntrySheet: View {
 
     private func save() {
         guard !isSaving else { return }
+        inlineError = nil
+
+        if odometerValidationError != nil {
+            hasAttemptedSave = true
+            isNotesFocused = false
+            isOdometerFocused = true
+            OpenDiffHaptics.warning()
+            return
+        }
+
+        guard let odometer = Formatting.parseOdometer(odometerText), odometer >= 0 else {
+            hasAttemptedSave = true
+            isNotesFocused = false
+            isOdometerFocused = true
+            OpenDiffHaptics.warning()
+            return
+        }
+
         isOdometerFocused = false
         isNotesFocused = false
         dismissKeyboard()
-        inlineError = nil
-
-        guard let odometer = Formatting.parseOdometer(odometerText) else {
-            inlineError = "Enter a valid whole odometer reading."
-            isOdometerFocused = true
-            return
-        }
 
         let trimmedDate = date.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -666,6 +758,7 @@ private struct EditOdometerEntrySheet: View {
             } catch {
                 isSaving = false
                 inlineError = store.describeError(error)
+                OpenDiffHaptics.error()
             }
         }
     }

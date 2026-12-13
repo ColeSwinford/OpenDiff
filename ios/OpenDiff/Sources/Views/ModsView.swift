@@ -349,7 +349,12 @@ private struct ModificationEditorSheet: View {
     @State private var intervalMilesText = ""
     @State private var intervalMonthsText = ""
     @State private var isSaving = false
+    @State private var hasAttemptedSave = false
     @State private var inlineError: String?
+    @State private var isInstallOdometerFocused = false
+    @State private var isCostFocused = false
+    @State private var isIntervalMilesFocused = false
+    @State private var isIntervalMonthsFocused = false
     @FocusState private var focusedField: FocusField?
 
     init(vehicleId: Int64, existingModification: Modification?) {
@@ -368,6 +373,64 @@ private struct ModificationEditorSheet: View {
         _notes = State(initialValue: existingModification?.notes ?? "")
     }
 
+    private var partNameValidationError: String? {
+        partName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Required" : nil
+    }
+
+    private var categoryValidationError: String? {
+        category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Required" : nil
+    }
+
+    private var installOdometerValidationError: String? {
+        let trimmed = installOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let parsed = Formatting.parseOdometer(trimmed), parsed >= 0 else {
+            return "Enter a valid whole number"
+        }
+        return nil
+    }
+
+    private var costValidationError: String? {
+        let trimmed = costText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let parsed = Formatting.parseCurrencyToCents(trimmed), parsed >= 0 else {
+            return "Enter a valid amount (e.g., 450.00)"
+        }
+        return nil
+    }
+
+    private var intervalMilesValidationError: String? {
+        guard existingModification == nil && trackMaintenanceInterval else { return nil }
+        let trimmedMiles = intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMonths = intervalMonthsText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedMiles.isEmpty {
+            guard let parsed = Formatting.parseOdometer(trimmedMiles), parsed > 0 else {
+                return "Enter a positive whole number"
+            }
+            return nil
+        }
+        if trimmedMonths.isEmpty {
+            return "Enter miles or months interval"
+        }
+        return nil
+    }
+
+    private var intervalMonthsValidationError: String? {
+        guard existingModification == nil && trackMaintenanceInterval else { return nil }
+        let trimmedMiles = intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMonths = intervalMonthsText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedMonths.isEmpty {
+            guard let parsed = Int32(trimmedMonths), parsed > 0 else {
+                return "Enter a positive whole number"
+            }
+            return nil
+        }
+        if trimmedMiles.isEmpty {
+            return "Enter miles or months interval"
+        }
+        return nil
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -383,12 +446,22 @@ private struct ModificationEditorSheet: View {
                     TextField("Part Name (e.g., Bilstein B8 Struts)", text: $partName, axis: .vertical)
                         .lineLimit(1...)
                         .focused($focusedField, equals: .partName)
+                        .openDiffValidationHighlight(
+                            isInvalid: hasAttemptedSave && partNameValidationError != nil,
+                            message: partNameValidationError
+                        )
+
                     TextField("Brand / Manufacturer (Optional)", text: $brand)
                         .submitLabel(.done)
                         .focused($focusedField, equals: .brand)
+
                     TextField("Category (e.g., Suspension)", text: $category)
                         .submitLabel(.done)
                         .focused($focusedField, equals: .category)
+                        .openDiffValidationHighlight(
+                            isInvalid: hasAttemptedSave && categoryValidationError != nil,
+                            message: categoryValidationError
+                        )
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -403,30 +476,47 @@ private struct ModificationEditorSheet: View {
                                         text: suggestion,
                                         color: isMatch ? .accentColor : .secondary
                                     )
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(.vertical, 2)
                     }
                 }
 
                 Section("Installation & Cost") {
                     IsoDatePickerRow(title: "Install Date", isoDate: $installDate)
 
-                    NumericTextField(
-                        placeholder: "Install Odometer (Optional)",
-                        text: $installOdometerText,
-                        keyboardType: .numberPad
+                    LabeledContent("Install Odometer (Optional)") {
+                        NumericTextField(
+                            placeholder: "Optional",
+                            text: $installOdometerText,
+                            keyboardType: .numberPad,
+                            textAlignment: .right,
+                            isFocused: $isInstallOdometerFocused
+                        )
+                        .openDiffNumeric()
+                    }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && installOdometerValidationError != nil,
+                        message: installOdometerValidationError
                     )
-                    .openDiffNumeric()
 
-                    NumericTextField(
-                        placeholder: "Cost (e.g., 450.00)",
-                        text: $costText,
-                        keyboardType: .decimalPad
+                    LabeledContent("Cost (Optional)") {
+                        NumericTextField(
+                            placeholder: "0.00",
+                            text: $costText,
+                            keyboardType: .decimalPad,
+                            textAlignment: .right,
+                            isFocused: $isCostFocused
+                        )
+                        .openDiffNumeric()
+                    }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && costValidationError != nil,
+                        message: costValidationError
                     )
-                    .openDiffNumeric()
                 }
 
                 if existingModification == nil {
@@ -434,21 +524,39 @@ private struct ModificationEditorSheet: View {
                         Toggle("Track Maintenance Interval", isOn: $trackMaintenanceInterval)
 
                         if trackMaintenanceInterval {
-                            TextField("Service Name (Defaults to Part Name)", text: $linkedServiceType, axis: .vertical)
+                            TextField("Service Name (Optional, Defaults to Part Name)", text: $linkedServiceType, axis: .vertical)
                                 .lineLimit(1...)
                                 .focused($focusedField, equals: .linkedServiceType)
-                            NumericTextField(
-                                placeholder: "Interval Miles (e.g., 5000)",
-                                text: $intervalMilesText,
-                                keyboardType: .numberPad
+
+                            LabeledContent("Interval Miles (mi)") {
+                                NumericTextField(
+                                    placeholder: "e.g., 5,000",
+                                    text: $intervalMilesText,
+                                    keyboardType: .numberPad,
+                                    textAlignment: .right,
+                                    isFocused: $isIntervalMilesFocused
+                                )
+                                .openDiffNumeric()
+                            }
+                            .openDiffValidationHighlight(
+                                isInvalid: hasAttemptedSave && intervalMilesValidationError != nil,
+                                message: intervalMilesValidationError
                             )
-                            .openDiffNumeric()
-                            NumericTextField(
-                                placeholder: "Interval Months (e.g., 12)",
-                                text: $intervalMonthsText,
-                                keyboardType: .numberPad
+
+                            LabeledContent("Interval Months") {
+                                NumericTextField(
+                                    placeholder: "e.g., 12",
+                                    text: $intervalMonthsText,
+                                    keyboardType: .numberPad,
+                                    textAlignment: .right,
+                                    isFocused: $isIntervalMonthsFocused
+                                )
+                                .openDiffNumeric()
+                            }
+                            .openDiffValidationHighlight(
+                                isInvalid: hasAttemptedSave && intervalMonthsValidationError != nil,
+                                message: intervalMonthsValidationError
                             )
-                            .openDiffNumeric()
                         }
                     } header: {
                         Text("Maintenance Interval (Optional)")
@@ -471,8 +579,7 @@ private struct ModificationEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        focusedField = nil
-                        dismissKeyboard()
+                        clearFocus()
                         dismiss()
                     }
                 }
@@ -484,56 +591,69 @@ private struct ModificationEditorSheet: View {
         }
     }
 
+    private func clearFocus() {
+        focusedField = nil
+        isInstallOdometerFocused = false
+        isCostFocused = false
+        isIntervalMilesFocused = false
+        isIntervalMonthsFocused = false
+        dismissKeyboard()
+    }
+
     private func save() {
         guard !isSaving else { return }
-        focusedField = nil
-        dismissKeyboard()
         inlineError = nil
 
-        let trimmedOdometer = installOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let installOdometer: Int64?
-        if trimmedOdometer.isEmpty {
-            installOdometer = nil
-        } else if let parsed = Formatting.parseOdometer(trimmedOdometer) {
-            installOdometer = parsed
-        } else {
-            inlineError = "Enter a valid whole odometer reading or leave blank."
+        let hasValidationFailure = partNameValidationError != nil
+            || categoryValidationError != nil
+            || installOdometerValidationError != nil
+            || costValidationError != nil
+            || intervalMilesValidationError != nil
+            || intervalMonthsValidationError != nil
+
+        if hasValidationFailure {
+            hasAttemptedSave = true
+            isInstallOdometerFocused = false
+            isCostFocused = false
+            isIntervalMilesFocused = false
+            isIntervalMonthsFocused = false
+            if partNameValidationError != nil {
+                focusedField = .partName
+            } else if categoryValidationError != nil {
+                focusedField = .category
+            } else if installOdometerValidationError != nil {
+                focusedField = nil
+                isInstallOdometerFocused = true
+            } else if costValidationError != nil {
+                focusedField = nil
+                isCostFocused = true
+            } else if intervalMilesValidationError != nil {
+                focusedField = nil
+                isIntervalMilesFocused = true
+            } else {
+                focusedField = nil
+                isIntervalMonthsFocused = true
+            }
+            OpenDiffHaptics.warning()
             return
         }
 
-        guard let costCents = Formatting.parseCurrencyToCents(costText) else {
-            inlineError = "Enter a valid cost (e.g., 450.00)."
+        guard let costCents = Formatting.parseCurrencyToCents(costText), costCents >= 0 else {
+            hasAttemptedSave = true
+            OpenDiffHaptics.warning()
             return
         }
+
+        let trimmedOdometer = installOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let installOdometer: Int64? = trimmedOdometer.isEmpty ? nil : Formatting.parseOdometer(trimmedOdometer)
 
         var linkedRule: NewLinkedMaintenanceRule?
         if existingModification == nil && trackMaintenanceInterval {
             let trimmedMiles = intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let intervalMiles: Int64?
-            if trimmedMiles.isEmpty {
-                intervalMiles = nil
-            } else if let parsedMiles = Formatting.parseOdometer(trimmedMiles) {
-                intervalMiles = parsedMiles
-            } else {
-                inlineError = "Interval miles must be a whole number."
-                return
-            }
+            let intervalMiles: Int64? = trimmedMiles.isEmpty ? nil : Formatting.parseOdometer(trimmedMiles)
 
             let trimmedMonths = intervalMonthsText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let intervalMonths: Int32?
-            if trimmedMonths.isEmpty {
-                intervalMonths = nil
-            } else if let parsedMonths = Int32(trimmedMonths) {
-                intervalMonths = parsedMonths
-            } else {
-                inlineError = "Interval months must be a whole number."
-                return
-            }
-
-            guard intervalMiles != nil || intervalMonths != nil else {
-                inlineError = "Enter interval miles, interval months, or disable interval tracking."
-                return
-            }
+            let intervalMonths: Int32? = trimmedMonths.isEmpty ? nil : Int32(trimmedMonths)
 
             let trimmedServiceType = linkedServiceType.trimmingCharacters(in: .whitespacesAndNewlines)
             let trimmedRuleNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -557,11 +677,13 @@ private struct ModificationEditorSheet: View {
             )
         }
 
+        clearFocus()
+
         let trimmedBrand = brand.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedBrand = trimmedBrand.isEmpty ? nil : trimmedBrand
         let normalizedNotes = trimmedNotes.isEmpty ? nil : trimmedNotes
-        let normalizedPartName = partName
+        let normalizedPartName = partName.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedCategory = category.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedDate = installDate.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -605,6 +727,7 @@ private struct ModificationEditorSheet: View {
             } catch {
                 isSaving = false
                 inlineError = store.describeError(error)
+                OpenDiffHaptics.error()
             }
         }
     }

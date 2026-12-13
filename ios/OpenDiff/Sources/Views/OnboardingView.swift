@@ -192,10 +192,11 @@ struct OnboardingView: View {
                     Text("Import Backup or CSV")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isImporting)
-                .padding(.vertical, 4)
             }
             .padding(.bottom, 12)
         }
@@ -258,6 +259,7 @@ struct OnboardingView: View {
                     } else {
                         setupError = message
                     }
+                    OpenDiffHaptics.error()
                 }
             }
         case let .failure(error):
@@ -267,6 +269,7 @@ struct OnboardingView: View {
             } else {
                 setupError = message
             }
+            OpenDiffHaptics.error()
         }
     }
 
@@ -352,10 +355,12 @@ struct OnboardingView: View {
                     }
                 } catch {
                     setupError = store.describeError(error)
+                    OpenDiffHaptics.error()
                 }
             }
         case let .failure(error):
             setupError = store.describeError(error)
+            OpenDiffHaptics.error()
         }
     }
 }

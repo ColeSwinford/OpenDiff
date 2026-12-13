@@ -454,8 +454,8 @@ struct VehicleAppearancePicker<FocusValue: Hashable>: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 34), spacing: 10)],
-                    spacing: 10
+                    columns: [GridItem(.adaptive(minimum: 44), spacing: 8)],
+                    spacing: 8
                 ) {
                     ForEach(VehicleColorPalette.swatches) { swatch in
                         let isSelected = normalizedHex == swatch.hex
@@ -478,7 +478,8 @@ struct VehicleAppearancePicker<FocusValue: Hashable>: View {
                                         .frame(width: 36, height: 36)
                                 }
                             }
-                            .frame(width: 36, height: 36)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(swatch.name)

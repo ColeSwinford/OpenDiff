@@ -57,6 +57,7 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
     @State private var notes: String = ""
     @State private var baselineDrafts: [BaselineMaintenanceDraft] = BaselineMaintenanceDraft.defaults()
     @State private var isSaving: Bool = false
+    @State private var hasAttemptedSave: Bool = false
     @State private var inlineError: String?
     @State private var editingDraft: BaselineMaintenanceDraft?
     @State private var isYearFocused: Bool = false
@@ -102,6 +103,32 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
         return value
     }
 
+    private var yearValidationError: String? {
+        let trimmed = yearText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard Int32(trimmed) != nil else {
+            return "Enter a valid whole year"
+        }
+        return nil
+    }
+
+    private var makeValidationError: String? {
+        make.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Required" : nil
+    }
+
+    private var modelValidationError: String? {
+        model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Required" : nil
+    }
+
+    private var odometerValidationError: String? {
+        let trimmed = odometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let value = Formatting.parseOdometer(trimmed), value >= 0 else {
+            return "Enter a valid whole number"
+        }
+        return nil
+    }
+
     private var masterRemindersBinding: Binding<Bool> {
         Binding(
             get: {
@@ -145,22 +172,34 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
 
             Section("Vehicle or Equipment") {
                 NumericTextField(
-                    placeholder: "Year (optional for equipment)",
+                    placeholder: "Year (Optional for Equipment)",
                     text: $yearText,
                     keyboardType: .numberPad,
                     isFocused: $isYearFocused
                 )
                 .openDiffNumeric()
+                .openDiffValidationHighlight(
+                    isInvalid: hasAttemptedSave && yearValidationError != nil,
+                    message: yearValidationError
+                )
 
                 TextField("Make (e.g., Subaru, Honda)", text: $make)
                     .textInputAutocapitalization(.words)
                     .submitLabel(.done)
                     .focused($focusedField, equals: .make)
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && makeValidationError != nil,
+                        message: makeValidationError
+                    )
 
                 TextField("Model (e.g., Outback, HRX217)", text: $model)
                     .textInputAutocapitalization(.words)
                     .submitLabel(.done)
                     .focused($focusedField, equals: .model)
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && modelValidationError != nil,
+                        message: modelValidationError
+                    )
 
                 NumericTextField(
                     placeholder: "Current Odometer (Optional)",
@@ -169,6 +208,10 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
                     isFocused: $isOdometerFocused
                 )
                 .openDiffNumeric()
+                .openDiffValidationHighlight(
+                    isInvalid: hasAttemptedSave && odometerValidationError != nil,
+                    message: odometerValidationError
+                )
             }
 
             Section("Details (Optional)") {
@@ -325,45 +368,34 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
     }
 
     private func prepareValidatedInput() -> VehicleSetupInput? {
-        clearAllFocus()
         inlineError = nil
         onClearExternalMessages()
 
-        let trimmedYear = yearText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedYear: Int32?
-        if trimmedYear.isEmpty {
-            parsedYear = nil
-        } else if let value = Int32(trimmedYear) {
-            parsedYear = value
-        } else {
-            inlineError = "Year must be a whole number or left blank."
-            isYearFocused = true
-            return nil
-        }
+        let hasFieldValidationFailure = yearValidationError != nil
+            || makeValidationError != nil
+            || modelValidationError != nil
+            || odometerValidationError != nil
 
-        let trimmedMake = make.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedMake.isEmpty else {
-            inlineError = "Enter a vehicle make (e.g., Subaru or Honda)."
-            focusedField = .make
-            return nil
-        }
-
-        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedModel.isEmpty else {
-            inlineError = "Enter a vehicle model (e.g., Outback or Civic)."
-            focusedField = .model
-            return nil
-        }
-
-        let trimmedOdometer = odometerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedOdom: Int64?
-        if trimmedOdometer.isEmpty {
-            parsedOdom = nil
-        } else if let value = Formatting.parseOdometer(trimmedOdometer), value >= 0 {
-            parsedOdom = value
-        } else {
-            inlineError = "Current odometer must be a non-negative whole number."
-            isOdometerFocused = true
+        if hasFieldValidationFailure {
+            hasAttemptedSave = true
+            if yearValidationError != nil {
+                focusedField = nil
+                isOdometerFocused = false
+                isYearFocused = true
+            } else if makeValidationError != nil {
+                isYearFocused = false
+                isOdometerFocused = false
+                focusedField = .make
+            } else if modelValidationError != nil {
+                isYearFocused = false
+                isOdometerFocused = false
+                focusedField = .model
+            } else {
+                focusedField = nil
+                isYearFocused = false
+                isOdometerFocused = true
+            }
+            OpenDiffHaptics.warning()
             return nil
         }
 
@@ -371,15 +403,26 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
             let trimmedTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedTitle.isEmpty else {
                 inlineError = "Each enabled maintenance schedule needs a title."
+                OpenDiffHaptics.warning()
                 return nil
             }
             let hasPositiveMiles = (draft.intervalMiles ?? 0) > 0
             let hasPositiveDays = (draft.intervalDays ?? 0) > 0
             guard hasPositiveMiles || hasPositiveDays else {
                 inlineError = "\"\(trimmedTitle)\" needs a positive mile or day interval."
+                OpenDiffHaptics.warning()
                 return nil
             }
         }
+
+        clearAllFocus()
+
+        let trimmedYear = yearText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedYear: Int32? = trimmedYear.isEmpty ? nil : Int32(trimmedYear)
+        let trimmedMake = make.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedOdometer = odometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedOdom: Int64? = trimmedOdometer.isEmpty ? nil : Formatting.parseOdometer(trimmedOdometer)
 
         let trimmedIcon = icon.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedIcon = trimmedIcon.isEmpty ? OpenDiffClient.defaultVehicleIcon : trimmedIcon
@@ -408,7 +451,6 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
 
     private func saveVehicleAndStart() {
         guard !isSaving else { return }
-        clearAllFocus()
         inlineError = nil
         onClearExternalMessages()
 
@@ -416,6 +458,7 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
         let shouldRequestReminders = enabledDrafts.contains { $0.notificationsEnabled }
 
         if let existingId = pendingCreatedVehicleId {
+            clearAllFocus()
             isSaving = true
             Task { @MainActor in
                 await store.selectVehicle(existingId)
@@ -447,6 +490,7 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
             } catch {
                 isSaving = false
                 inlineError = store.describeError(error)
+                OpenDiffHaptics.error()
             }
         }
     }
@@ -506,6 +550,7 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
     @State private var lastCompletedOdometerText: String
     @State private var lastCompletedDate: String
     @State private var notificationsEnabled: Bool
+    @State private var hasAttemptedSave: Bool = false
     @State private var inlineError: String?
     @State private var isIntervalMilesFocused: Bool = false
     @State private var isIntervalDaysFocused: Bool = false
@@ -538,6 +583,49 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
         return "Optional"
     }
 
+    private var titleValidationError: String? {
+        title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Required" : nil
+    }
+
+    private var intervalMilesValidationError: String? {
+        let trimmedMiles = intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDays = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedMiles.isEmpty {
+            guard let value = Formatting.parseOdometer(trimmedMiles), value > 0 else {
+                return "Enter a positive whole number"
+            }
+            return nil
+        }
+        if trimmedDays.isEmpty {
+            return "Enter a mileage or time interval"
+        }
+        return nil
+    }
+
+    private var intervalDaysValidationError: String? {
+        let trimmedMiles = intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDays = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedDays.isEmpty {
+            guard let value = Int64(trimmedDays), value > 0 else {
+                return "Enter a positive whole number"
+            }
+            return nil
+        }
+        if trimmedMiles.isEmpty {
+            return "Enter a mileage or time interval"
+        }
+        return nil
+    }
+
+    private var lastOdometerValidationError: String? {
+        let trimmed = lastCompletedOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let value = Formatting.parseOdometer(trimmed), value >= 0 else {
+            return "Enter a valid whole number"
+        }
+        return nil
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -553,8 +641,12 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
                     TextField("Title (e.g., Engine Oil & Filter)", text: $title)
                         .submitLabel(.done)
                         .focused($focusedField, equals: .title)
+                        .openDiffValidationHighlight(
+                            isInvalid: hasAttemptedSave && titleValidationError != nil,
+                            message: titleValidationError
+                        )
 
-                    TextField("Description", text: $description, axis: .vertical)
+                    TextField("Description (Optional)", text: $description, axis: .vertical)
                         .lineLimit(2...4)
                         .focused($focusedField, equals: .description)
                 }
@@ -570,6 +662,10 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
                         )
                         .openDiffNumeric()
                     }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && intervalMilesValidationError != nil,
+                        message: intervalMilesValidationError
+                    )
 
                     LabeledContent("Time Interval (days)") {
                         NumericTextField(
@@ -581,9 +677,13 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
                         )
                         .openDiffNumeric()
                     }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && intervalDaysValidationError != nil,
+                        message: intervalDaysValidationError
+                    )
                 }
 
-                Section("Last Completed Baseline") {
+                Section("Last Completed Baseline (Optional)") {
                     IsoDatePickerRow(
                         title: "Last Completed Date",
                         isoDate: $lastCompletedDate
@@ -599,6 +699,10 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
                         )
                         .openDiffNumeric()
                     }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && lastOdometerValidationError != nil,
+                        message: lastOdometerValidationError
+                    )
                 }
 
                 Section {
@@ -640,63 +744,56 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
     }
 
     private func save() {
-        clearAllFocus()
         inlineError = nil
 
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty else {
-            inlineError = "Enter a schedule title."
-            focusedField = .title
-            return
-        }
+        let hasValidationFailure = titleValidationError != nil
+            || intervalMilesValidationError != nil
+            || intervalDaysValidationError != nil
+            || lastOdometerValidationError != nil
 
-        let trimmedMiles = intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedMiles: Int64?
-        if trimmedMiles.isEmpty {
-            parsedMiles = nil
-        } else if let value = Formatting.parseOdometer(trimmedMiles), value > 0 {
-            parsedMiles = value
-        } else {
-            inlineError = "Interval miles must be a positive whole number."
-            isIntervalMilesFocused = true
-            return
-        }
-
-        let trimmedDays = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedDays: Int64?
-        if trimmedDays.isEmpty {
-            parsedDays = nil
-        } else if let value = Int64(trimmedDays), value > 0 {
-            parsedDays = value
-        } else {
-            inlineError = "Interval days must be a positive whole number."
-            isIntervalDaysFocused = true
-            return
-        }
-
-        guard parsedMiles != nil || parsedDays != nil else {
-            inlineError = "Specify at least one positive interval (miles or days)."
-            isIntervalMilesFocused = true
-            return
-        }
-
-        let trimmedLastOdom = lastCompletedOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedLastOdom: Int64?
-        if trimmedLastOdom.isEmpty {
-            parsedLastOdom = nil
-        } else if let value = Formatting.parseOdometer(trimmedLastOdom), value >= 0 {
-            parsedLastOdom = value
-        } else {
-            inlineError = "Last completed odometer must be a non-negative whole number."
-            isLastOdometerFocused = true
+        if hasValidationFailure {
+            hasAttemptedSave = true
+            if titleValidationError != nil {
+                isIntervalMilesFocused = false
+                isIntervalDaysFocused = false
+                isLastOdometerFocused = false
+                focusedField = .title
+            } else if intervalMilesValidationError != nil {
+                focusedField = nil
+                isIntervalDaysFocused = false
+                isLastOdometerFocused = false
+                isIntervalMilesFocused = true
+            } else if intervalDaysValidationError != nil {
+                focusedField = nil
+                isIntervalMilesFocused = false
+                isLastOdometerFocused = false
+                isIntervalDaysFocused = true
+            } else {
+                focusedField = nil
+                isIntervalMilesFocused = false
+                isIntervalDaysFocused = false
+                isLastOdometerFocused = true
+            }
+            OpenDiffHaptics.warning()
             return
         }
 
         let trimmedDate = lastCompletedDate.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Formatting.parseIsoDate(trimmedDate) != nil else {
             inlineError = "Choose a valid last completed date."
+            OpenDiffHaptics.warning()
             return
         }
+
+        clearAllFocus()
+
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMiles = intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedMiles: Int64? = trimmedMiles.isEmpty ? nil : Formatting.parseOdometer(trimmedMiles)
+        let trimmedDays = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedDays: Int64? = trimmedDays.isEmpty ? nil : Int64(trimmedDays)
+        let trimmedLastOdom = lastCompletedOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedLastOdom: Int64? = trimmedLastOdom.isEmpty ? nil : Formatting.parseOdometer(trimmedLastOdom)
 
         let updated = BaselineMaintenanceDraft(
             id: draftId,
