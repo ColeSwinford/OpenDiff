@@ -151,15 +151,21 @@ public actor OpenDiffBackgroundWorker {
 
     private nonisolated static func preparePresentationState(
         for snapshot: AppBootstrapSnapshot,
+        odometerTextsByVehicleId: [Int64: String] = [:],
         referenceDate: String = Formatting.todayIsoDateString()
     ) -> (vehicleState: PreparedVehicleState?, garageVehicles: [PreparedGarageVehicleRow]) {
         let vehicleState = snapshot.activeSnapshot.map {
             PreparedVehicleState(snapshot: $0, referenceDate: referenceDate)
         }
+        var resolvedOdometers = odometerTextsByVehicleId
+        if let activeId = snapshot.activeSnapshot?.vehicle.id,
+           let activeOdomText = vehicleState?.currentOdometerText {
+            resolvedOdometers[activeId] = activeOdomText
+        }
         let garageVehicles = PreparedGarageVehicleRow.buildList(
             from: snapshot.vehicles,
             activeSnapshot: snapshot.activeSnapshot,
-            currentOdometerText: vehicleState?.currentOdometerText
+            odometerTextsByVehicleId: resolvedOdometers
         )
         return (vehicleState, garageVehicles)
     }
@@ -170,7 +176,11 @@ public actor OpenDiffBackgroundWorker {
         referenceDate: String = Formatting.todayIsoDateString()
     ) -> OpenDiffBootstrapPayload {
         let snapshot = client.bootstrapSnapshot
-        let prepared = preparePresentationState(for: snapshot, referenceDate: referenceDate)
+        let prepared = preparePresentationState(
+            for: snapshot,
+            odometerTextsByVehicleId: client.allVehicleOdometerTexts(),
+            referenceDate: referenceDate
+        )
         return OpenDiffBootstrapPayload(
             snapshot: snapshot,
             preparedVehicleState: prepared.vehicleState,
@@ -198,7 +208,11 @@ public actor OpenDiffBackgroundWorker {
         referenceDate: String = Formatting.todayIsoDateString()
     ) -> WorkerSnapshotResult {
         let snapshot = client.bootstrapSnapshot
-        let prepared = Self.preparePresentationState(for: snapshot, referenceDate: referenceDate)
+        let prepared = Self.preparePresentationState(
+            for: snapshot,
+            odometerTextsByVehicleId: client.allVehicleOdometerTexts(),
+            referenceDate: referenceDate
+        )
         return WorkerSnapshotResult(
             snapshot: snapshot,
             preparedVehicleState: prepared.vehicleState,
@@ -217,7 +231,11 @@ public actor OpenDiffBackgroundWorker {
         referenceDate: String = Formatting.todayIsoDateString()
     ) -> WorkerMutationResult<Value> {
         let snapshot = client.bootstrapSnapshot
-        let prepared = Self.preparePresentationState(for: snapshot, referenceDate: referenceDate)
+        let prepared = Self.preparePresentationState(
+            for: snapshot,
+            odometerTextsByVehicleId: client.allVehicleOdometerTexts(),
+            referenceDate: referenceDate
+        )
         return WorkerMutationResult(
             value: value,
             snapshot: snapshot,

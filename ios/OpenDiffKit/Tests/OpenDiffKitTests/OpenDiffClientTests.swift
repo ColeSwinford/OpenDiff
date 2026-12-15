@@ -2630,4 +2630,54 @@ final class OpenDiffClientTests: XCTestCase {
         XCTAssertEqual(analytics.monthlyActivity.map(\.totalSpendCents), [19_000, 40_000])
         XCTAssertEqual(analytics.monthlyActivity.map(\.formattedSpend), ["$190.00", "$400.00"])
     }
+
+    func testPreparedGarageVehicleRowsIncludeAllVehicleOdometersAndNonBreakingMenuTitles() async throws {
+        let refDate = "2026-12-15"
+        let worker = try await OpenDiffBackgroundWorker.openInMemory(referenceDate: refDate)
+
+        let first = try await worker.createVehicle(
+            NewVehicle(
+                year: 2006,
+                make: "Nissan",
+                model: "Altima",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "sedan",
+                colorHex: "#1C1C1E"
+            ),
+            initialOdometer: 142_800,
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+
+        let second = try await worker.createVehicle(
+            NewVehicle(
+                year: 2024,
+                make: "ExtremelyLongManufacturerName",
+                model: "LongModelEdition",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "tractor",
+                colorHex: "#15803D"
+            ),
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+
+        let rows = second.preparedGarageVehicles
+        XCTAssertEqual(rows.count, 2)
+
+        let altimaRow = try XCTUnwrap(rows.first { $0.id == first.value.id })
+        XCTAssertFalse(altimaRow.isSelected)
+        XCTAssertEqual(altimaRow.title, "2006 Nissan Altima")
+        XCTAssertEqual(altimaRow.menuTitle, "2006\u{00A0}Nissan\u{00A0}Altima")
+        XCTAssertEqual(altimaRow.odometerText, "142,800 mi")
+
+        let tractorRow = try XCTUnwrap(rows.first { $0.id == second.value.id })
+        XCTAssertTrue(tractorRow.isSelected)
+        XCTAssertNil(tractorRow.odometerText)
+        XCTAssertFalse(tractorRow.menuTitle.contains("\u{00A0}"))
+    }
 }

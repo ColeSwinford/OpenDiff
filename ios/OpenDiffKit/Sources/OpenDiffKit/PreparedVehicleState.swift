@@ -247,6 +247,8 @@ public struct PreparedModRow: Equatable, Sendable, Identifiable {
 public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
     public let id: Int64
     public let title: String
+    public let menuTitle: String
+    public let odometerText: String?
     public let subtitle: String
     public let accessibilitySelectLabel: String
     public let accessibilityEditLabel: String
@@ -256,8 +258,11 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
 
     public init(vehicle: Vehicle, isSelected: Bool, currentOdometerText: String?) {
         let title = Formatting.vehicleTitle(vehicle)
+        let menuTitle = title.count <= 28
+            ? title.replacingOccurrences(of: " ", with: "\u{00A0}")
+            : title
         var subtitleParts: [String] = []
-        if isSelected, let currentOdometerText {
+        if let currentOdometerText {
             subtitleParts.append(currentOdometerText)
         }
         if let plate = vehicle.licensePlate, !plate.isEmpty {
@@ -274,6 +279,8 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
 
         self.id = vehicle.id
         self.title = title
+        self.menuTitle = menuTitle
+        self.odometerText = currentOdometerText
         self.subtitle = subtitle
         self.accessibilitySelectLabel = isSelected ? "\(title), Active Vehicle" : "Select \(title)"
         self.accessibilityEditLabel = "Edit \(title)"
@@ -294,6 +301,22 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
                 vehicle: vehicle,
                 isSelected: isSelected,
                 currentOdometerText: isSelected ? currentOdometerText : nil
+            )
+        }
+    }
+
+    public static func buildList(
+        from vehicles: [Vehicle],
+        activeSnapshot: VehicleDashboardSnapshot?,
+        odometerTextsByVehicleId: [Int64: String]
+    ) -> [PreparedGarageVehicleRow] {
+        let activeId = activeSnapshot?.vehicle.id
+        return vehicles.map { vehicle in
+            let isSelected = vehicle.id == activeId
+            return PreparedGarageVehicleRow(
+                vehicle: vehicle,
+                isSelected: isSelected,
+                currentOdometerText: odometerTextsByVehicleId[vehicle.id]
             )
         }
     }

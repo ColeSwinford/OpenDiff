@@ -5,11 +5,16 @@ import UIKit
 enum VehicleIconPreset: String, CaseIterable, Identifiable, Hashable {
     case sedan
     case coupe
-    case truck
+    case hatchback
+    case wagon
     case suv
+    case truck
+    case van
+    case convertible
+    case motorcycle
     case pushMower = "push_mower"
     case ridingMower = "riding_mower"
-    case motorcycle
+    case tractor
 
     var id: String { rawValue }
 
@@ -19,16 +24,26 @@ enum VehicleIconPreset: String, CaseIterable, Identifiable, Hashable {
             return "Sedan"
         case .coupe:
             return "Coupe"
-        case .truck:
-            return "Truck"
+        case .hatchback:
+            return "Hatchback"
+        case .wagon:
+            return "Wagon"
         case .suv:
             return "SUV"
+        case .truck:
+            return "Truck"
+        case .van:
+            return "Van"
+        case .convertible:
+            return "Convertible"
+        case .motorcycle:
+            return "Motorcycle"
         case .pushMower:
             return "Push Mower"
         case .ridingMower:
             return "Riding Mower"
-        case .motorcycle:
-            return "Motorcycle"
+        case .tractor:
+            return "Tractor"
         }
     }
 
@@ -40,8 +55,36 @@ enum VehicleIconPreset: String, CaseIterable, Identifiable, Hashable {
             return "truck.pickup.side.fill"
         case .suv:
             return "suv.side.fill"
-        case .coupe, .pushMower, .ridingMower, .motorcycle:
+        case .coupe, .hatchback, .wagon, .van, .convertible,
+             .motorcycle, .pushMower, .ridingMower, .tractor:
             return nil
+        }
+    }
+
+    /// Optical scale normalization so low-profile side silhouettes (Coupe, Convertible,
+    /// Hatchback, Wagon) match the horizontal footprint and visual weight of Sedan, SUV, and Truck.
+    var opticalScale: CGFloat {
+        switch self {
+        case .sedan:
+            return 1.00
+        case .suv:
+            return 0.98
+        case .truck:
+            return 0.96
+        case .coupe, .convertible:
+            return 1.22
+        case .wagon:
+            return 1.18
+        case .hatchback:
+            return 1.16
+        case .motorcycle:
+            return 1.12
+        case .van:
+            return 1.10
+        case .ridingMower, .tractor:
+            return 1.08
+        case .pushMower:
+            return 1.06
         }
     }
 }
@@ -285,7 +328,7 @@ private struct VehicleIconGlyph: View {
     var outlineColor: Color? = nil
 
     @ViewBuilder
-    private func styledCustomShape<S: Shape>(_ baseShape: S) -> some View {
+    private func styledCustomShape<S: Shape>(_ baseShape: S, opticalScale: CGFloat) -> some View {
         let normalized = NormalizedSilhouetteShape(base: baseShape)
         ZStack {
             if let outlineColor {
@@ -295,26 +338,37 @@ private struct VehicleIconGlyph: View {
             normalized
                 .fill(style: FillStyle(eoFill: true))
         }
-        .frame(width: size * 0.68, height: size * 0.44)
+        .frame(width: size * 0.68 * opticalScale, height: size * 0.44 * opticalScale)
     }
 
     var body: some View {
         if let preset = VehicleIconPreset(rawValue: icon) {
+            let scale = preset.opticalScale
             switch preset {
             case .sedan, .truck, .suv:
                 if let systemImage = preset.systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: size * 0.48, weight: .semibold))
+                        .font(.system(size: size * 0.48 * scale, weight: .semibold))
                         .minimumScaleFactor(0.7)
                 }
             case .coupe:
-                styledCustomShape(CoupeSilhouetteShape())
-            case .pushMower:
-                styledCustomShape(PushMowerShape())
-            case .ridingMower:
-                styledCustomShape(RidingMowerShape())
+                styledCustomShape(CoupeSilhouetteShape(), opticalScale: scale)
+            case .hatchback:
+                styledCustomShape(HatchbackSilhouetteShape(), opticalScale: scale)
+            case .wagon:
+                styledCustomShape(WagonSilhouetteShape(), opticalScale: scale)
+            case .van:
+                styledCustomShape(VanSilhouetteShape(), opticalScale: scale)
+            case .convertible:
+                styledCustomShape(ConvertibleSilhouetteShape(), opticalScale: scale)
             case .motorcycle:
-                styledCustomShape(MotorcycleShape())
+                styledCustomShape(MotorcycleShape(), opticalScale: scale)
+            case .pushMower:
+                styledCustomShape(PushMowerShape(), opticalScale: scale)
+            case .ridingMower:
+                styledCustomShape(RidingMowerShape(), opticalScale: scale)
+            case .tractor:
+                styledCustomShape(TractorSilhouetteShape(), opticalScale: scale)
             }
         } else {
             Text(resolvedEmoji)
@@ -395,9 +449,10 @@ struct VehicleAppearancePicker<FocusValue: Hashable>: View {
         )
     }
 
-    private let presetColumns = [
-        GridItem(.adaptive(minimum: 74), spacing: 8),
-    ]
+    private let presetColumns = Array(
+        repeating: GridItem(.flexible(), spacing: 8),
+        count: 4
+    )
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -431,13 +486,13 @@ struct VehicleAppearancePicker<FocusValue: Hashable>: View {
                                 outlineColor: isSelected ? activeTileOutlineColor : nil
                             )
                             .foregroundStyle(isSelected ? activeColor : .primary)
-                            .frame(height: 22)
+                            .frame(height: 24)
 
                             Text(preset.label)
                                 .font(.caption2.weight(isSelected ? .semibold : .medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                                .minimumScaleFactor(0.72)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -947,6 +1002,234 @@ struct MotorcycleShape: Shape {
         path.addEllipse(in: CGRect(x: rect.minX + 0.66 * w, y: rect.minY + 0.52 * h, width: 0.24 * w, height: 0.24 * h))
         path.addEllipse(in: CGRect(x: rect.minX + 0.715 * w, y: rect.minY + 0.575 * h, width: 0.13 * w, height: 0.13 * h))
         path.addEllipse(in: CGRect(x: rect.minX + 0.755 * w, y: rect.minY + 0.615 * h, width: 0.05 * w, height: 0.05 * h))
+
+        return path
+    }
+}
+
+struct HatchbackSilhouetteShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * w, y: rect.minY + y * h)
+        }
+
+        var path = Path()
+
+        // Left-facing compact 5-door hatchback with sloped C-pillar hatch & wheel arches
+        path.move(to: pt(0.06, 0.62))
+        path.addQuadCurve(to: pt(0.11, 0.49), control: pt(0.05, 0.54))
+        path.addLine(to: pt(0.29, 0.45))
+        path.addQuadCurve(to: pt(0.47, 0.30), control: pt(0.37, 0.33))
+        path.addLine(to: pt(0.76, 0.30))
+        path.addLine(to: pt(0.90, 0.48))
+        path.addQuadCurve(to: pt(0.93, 0.62), control: pt(0.94, 0.54))
+        path.addLine(to: pt(0.87, 0.65))
+        path.addCurve(to: pt(0.62, 0.65), control1: pt(0.87, 0.49), control2: pt(0.62, 0.49))
+        path.addLine(to: pt(0.36, 0.65))
+        path.addCurve(to: pt(0.11, 0.65), control1: pt(0.36, 0.49), control2: pt(0.11, 0.49))
+        path.addLine(to: pt(0.07, 0.64))
+        path.closeSubpath()
+
+        // Side greenhouse window cutout
+        path.move(to: pt(0.33, 0.45))
+        path.addQuadCurve(to: pt(0.48, 0.34), control: pt(0.40, 0.35))
+        path.addLine(to: pt(0.73, 0.34))
+        path.addLine(to: pt(0.83, 0.46))
+        path.closeSubpath()
+
+        // Front wheel & hub
+        path.addEllipse(in: CGRect(x: rect.minX + 0.15 * w, y: rect.minY + 0.54 * h, width: 0.17 * w, height: 0.17 * h))
+        path.addEllipse(in: CGRect(x: rect.minX + 0.205 * w, y: rect.minY + 0.595 * h, width: 0.06 * w, height: 0.06 * h))
+
+        // Rear wheel & hub
+        path.addEllipse(in: CGRect(x: rect.minX + 0.66 * w, y: rect.minY + 0.54 * h, width: 0.17 * w, height: 0.17 * h))
+        path.addEllipse(in: CGRect(x: rect.minX + 0.715 * w, y: rect.minY + 0.595 * h, width: 0.06 * w, height: 0.06 * h))
+
+        return path
+    }
+}
+
+struct WagonSilhouetteShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * w, y: rect.minY + y * h)
+        }
+
+        var path = Path()
+
+        // Left-facing long-roof touring / station wagon body
+        path.move(to: pt(0.05, 0.62))
+        path.addQuadCurve(to: pt(0.10, 0.49), control: pt(0.04, 0.54))
+        path.addLine(to: pt(0.28, 0.45))
+        path.addQuadCurve(to: pt(0.45, 0.31), control: pt(0.36, 0.34))
+        path.addLine(to: pt(0.85, 0.32))
+        path.addLine(to: pt(0.93, 0.48))
+        path.addQuadCurve(to: pt(0.95, 0.62), control: pt(0.96, 0.54))
+        path.addLine(to: pt(0.89, 0.65))
+        path.addCurve(to: pt(0.64, 0.65), control1: pt(0.89, 0.49), control2: pt(0.64, 0.49))
+        path.addLine(to: pt(0.35, 0.65))
+        path.addCurve(to: pt(0.10, 0.65), control1: pt(0.35, 0.49), control2: pt(0.10, 0.49))
+        path.addLine(to: pt(0.06, 0.64))
+        path.closeSubpath()
+
+        // Extended touring greenhouse cutout
+        path.move(to: pt(0.32, 0.45))
+        path.addQuadCurve(to: pt(0.46, 0.35), control: pt(0.38, 0.36))
+        path.addLine(to: pt(0.82, 0.355))
+        path.addLine(to: pt(0.87, 0.46))
+        path.closeSubpath()
+
+        // Front wheel & hub
+        path.addEllipse(in: CGRect(x: rect.minX + 0.14 * w, y: rect.minY + 0.54 * h, width: 0.17 * w, height: 0.17 * h))
+        path.addEllipse(in: CGRect(x: rect.minX + 0.195 * w, y: rect.minY + 0.595 * h, width: 0.06 * w, height: 0.06 * h))
+
+        // Rear wheel & hub
+        path.addEllipse(in: CGRect(x: rect.minX + 0.68 * w, y: rect.minY + 0.54 * h, width: 0.17 * w, height: 0.17 * h))
+        path.addEllipse(in: CGRect(x: rect.minX + 0.735 * w, y: rect.minY + 0.595 * h, width: 0.06 * w, height: 0.06 * h))
+
+        return path
+    }
+}
+
+struct VanSilhouetteShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * w, y: rect.minY + y * h)
+        }
+
+        var path = Path()
+
+        // Left-facing passenger / camper van body with tall roof & short nose
+        path.move(to: pt(0.06, 0.63))
+        path.addQuadCurve(to: pt(0.10, 0.47), control: pt(0.05, 0.54))
+        path.addLine(to: pt(0.21, 0.43))
+        path.addQuadCurve(to: pt(0.35, 0.25), control: pt(0.27, 0.29))
+        path.addLine(to: pt(0.88, 0.25))
+        path.addQuadCurve(to: pt(0.93, 0.31), control: pt(0.93, 0.25))
+        path.addLine(to: pt(0.94, 0.62))
+        path.addLine(to: pt(0.88, 0.65))
+        path.addCurve(to: pt(0.63, 0.65), control1: pt(0.88, 0.49), control2: pt(0.63, 0.49))
+        path.addLine(to: pt(0.35, 0.65))
+        path.addCurve(to: pt(0.10, 0.65), control1: pt(0.35, 0.49), control2: pt(0.10, 0.49))
+        path.addLine(to: pt(0.07, 0.64))
+        path.closeSubpath()
+
+        // Panoramic van side window cutout
+        path.move(to: pt(0.25, 0.43))
+        path.addQuadCurve(to: pt(0.36, 0.29), control: pt(0.30, 0.32))
+        path.addLine(to: pt(0.85, 0.29))
+        path.addLine(to: pt(0.87, 0.44))
+        path.closeSubpath()
+
+        // Front wheel & hub
+        path.addEllipse(in: CGRect(x: rect.minX + 0.14 * w, y: rect.minY + 0.54 * h, width: 0.17 * w, height: 0.17 * h))
+        path.addEllipse(in: CGRect(x: rect.minX + 0.195 * w, y: rect.minY + 0.595 * h, width: 0.06 * w, height: 0.06 * h))
+
+        // Rear wheel & hub
+        path.addEllipse(in: CGRect(x: rect.minX + 0.67 * w, y: rect.minY + 0.54 * h, width: 0.17 * w, height: 0.17 * h))
+        path.addEllipse(in: CGRect(x: rect.minX + 0.725 * w, y: rect.minY + 0.595 * h, width: 0.06 * w, height: 0.06 * h))
+
+        return path
+    }
+}
+
+struct ConvertibleSilhouetteShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * w, y: rect.minY + y * h)
+        }
+
+        var path = Path()
+
+        // Left-facing low open-top convertible / roadster
+        path.move(to: pt(0.06, 0.62))
+        path.addQuadCurve(to: pt(0.11, 0.50), control: pt(0.05, 0.54))
+        path.addLine(to: pt(0.32, 0.46))
+        // Raked open A-pillar windshield frame
+        path.addLine(to: pt(0.43, 0.32))
+        path.addLine(to: pt(0.47, 0.335))
+        path.addLine(to: pt(0.39, 0.47))
+        // Open cockpit beltline to seat headrest / roll bar bump
+        path.addLine(to: pt(0.62, 0.47))
+        path.addLine(to: pt(0.655, 0.37))
+        path.addQuadCurve(to: pt(0.73, 0.37), control: pt(0.695, 0.35))
+        path.addLine(to: pt(0.76, 0.46))
+        path.addLine(to: pt(0.92, 0.47))
+        path.addQuadCurve(to: pt(0.95, 0.62), control: pt(0.96, 0.54))
+        path.addLine(to: pt(0.88, 0.65))
+        path.addCurve(to: pt(0.63, 0.65), control1: pt(0.88, 0.49), control2: pt(0.63, 0.49))
+        path.addLine(to: pt(0.36, 0.65))
+        path.addCurve(to: pt(0.12, 0.65), control1: pt(0.36, 0.49), control2: pt(0.12, 0.49))
+        path.addLine(to: pt(0.07, 0.64))
+        path.closeSubpath()
+
+        // Front wheel & hub
+        path.addEllipse(in: CGRect(x: rect.minX + 0.155 * w, y: rect.minY + 0.54 * h, width: 0.17 * w, height: 0.17 * h))
+        path.addEllipse(in: CGRect(x: rect.minX + 0.21 * w, y: rect.minY + 0.595 * h, width: 0.06 * w, height: 0.06 * h))
+
+        // Rear wheel & hub
+        path.addEllipse(in: CGRect(x: rect.minX + 0.665 * w, y: rect.minY + 0.54 * h, width: 0.17 * w, height: 0.17 * h))
+        path.addEllipse(in: CGRect(x: rect.minX + 0.72 * w, y: rect.minY + 0.595 * h, width: 0.06 * w, height: 0.06 * h))
+
+        return path
+    }
+}
+
+struct TractorSilhouetteShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * w, y: rect.minY + y * h)
+        }
+
+        var path = Path()
+
+        // Left-facing utility tractor hood, exhaust stack, cab, and fenders
+        path.move(to: pt(0.10, 0.62))
+        path.addLine(to: pt(0.10, 0.43))
+        path.addQuadCurve(to: pt(0.15, 0.39), control: pt(0.10, 0.39))
+        path.addLine(to: pt(0.27, 0.39))
+        // Vertical exhaust stack
+        path.addLine(to: pt(0.27, 0.24))
+        path.addLine(to: pt(0.315, 0.24))
+        path.addLine(to: pt(0.315, 0.39))
+        path.addLine(to: pt(0.49, 0.39))
+        // Tractor cab frame
+        path.addLine(to: pt(0.55, 0.20))
+        path.addLine(to: pt(0.83, 0.20))
+        path.addLine(to: pt(0.86, 0.42))
+        path.addLine(to: pt(0.91, 0.45))
+        path.addLine(to: pt(0.91, 0.60))
+        // Large rear wheel arch
+        path.addCurve(to: pt(0.54, 0.60), control1: pt(0.88, 0.38), control2: pt(0.57, 0.38))
+        path.addLine(to: pt(0.34, 0.62))
+        // Front wheel arch
+        path.addCurve(to: pt(0.11, 0.62), control1: pt(0.32, 0.49), control2: pt(0.13, 0.49))
+        path.closeSubpath()
+
+        // Cab window cutout
+        path.move(to: pt(0.57, 0.39))
+        path.addLine(to: pt(0.59, 0.245))
+        path.addLine(to: pt(0.79, 0.245))
+        path.addLine(to: pt(0.815, 0.39))
+        path.closeSubpath()
+
+        // Small front wheel & hub
+        path.addEllipse(in: CGRect(x: rect.minX + 0.14 * w, y: rect.minY + 0.56 * h, width: 0.17 * w, height: 0.17 * h))
+        path.addEllipse(in: CGRect(x: rect.minX + 0.195 * w, y: rect.minY + 0.615 * h, width: 0.06 * w, height: 0.06 * h))
+
+        // Tall rear tractor tire & hollow hub
+        path.addEllipse(in: CGRect(x: rect.minX + 0.575 * w, y: rect.minY + 0.44 * h, width: 0.30 * w, height: 0.30 * h))
+        path.addEllipse(in: CGRect(x: rect.minX + 0.67 * w, y: rect.minY + 0.535 * h, width: 0.11 * w, height: 0.11 * h))
 
         return path
     }

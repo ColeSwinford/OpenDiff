@@ -101,50 +101,42 @@ struct VehiclePickerMenu: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
 
-    private var selectedVehicleBinding: Binding<Int64?> {
-        Binding(
-            get: { store.selectedVehicleId },
-            set: { newValue in
-                guard let newValue, newValue != store.selectedVehicleId else { return }
-                OpenDiffHaptics.selection()
-                Task {
-                    await store.selectVehicle(newValue)
-                }
-            }
-        )
-    }
-
     var body: some View {
-        if !store.vehicles.isEmpty {
+        if !store.preparedGarageVehicles.isEmpty {
+            let selectedRow = store.preparedGarageVehicles.first { $0.isSelected }
             Menu {
-                Picker("Select Vehicle", selection: selectedVehicleBinding) {
-                    ForEach(store.vehicles, id: \.id) { vehicle in
-                        let title = Formatting.vehicleTitle(vehicle)
-                        if let iconImage = VehicleMenuIconRenderer.renderIcon(
-                            for: vehicle,
-                            size: 22,
-                            colorScheme: colorScheme,
-                            displayScale: displayScale
-                        ) {
-                            Label {
-                                Text(title)
-                            } icon: {
-                                Image(uiImage: iconImage)
-                                    .renderingMode(.original)
-                            }
-                            .tag(Optional(vehicle.id))
+                ForEach(store.preparedGarageVehicles) { row in
+                    Button {
+                        guard row.id != store.selectedVehicleId else { return }
+                        OpenDiffHaptics.selection()
+                        Task {
+                            await store.selectVehicle(row.id)
+                        }
+                    } label: {
+                        Text(row.menuTitle)
+                        if let odometerText = row.odometerText {
+                            Text(odometerText)
+                        }
+                        if let vehicle = store.vehicle(id: row.id),
+                           let iconImage = VehicleMenuIconRenderer.renderIcon(
+                               for: vehicle,
+                               size: 22,
+                               colorScheme: colorScheme,
+                               displayScale: displayScale
+                           ) {
+                            Image(uiImage: iconImage)
+                                .renderingMode(.original)
                         } else {
-                            Label(title, systemImage: "car.side.fill")
-                                .tag(Optional(vehicle.id))
+                            Image(systemName: "car.side.fill")
                         }
                     }
                 }
             } label: {
                 HStack(alignment: .center, spacing: 6) {
-                    if let selected = store.selectedVehicle {
-                        VehicleAvatarView(icon: selected.icon, colorHex: selected.colorHex, size: 22)
+                    if let selectedRow {
+                        VehicleAvatarView(icon: selectedRow.icon, colorHex: selectedRow.colorHex, size: 22)
                     }
-                    Text(store.selectedVehicle.map(Formatting.vehicleTitle) ?? "Select Vehicle")
+                    Text(selectedRow?.menuTitle ?? "Select Vehicle")
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)

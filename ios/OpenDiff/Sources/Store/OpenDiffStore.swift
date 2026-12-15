@@ -146,11 +146,12 @@ final class OpenDiffStore: ObservableObject {
             let bootstrapSnapshot = client.bootstrapSnapshot
             let activeSnapshot = client.activeVehicleSnapshot
             let allVehicles = client.vehicles
+            let odometerTexts = client.allVehicleOdometerTexts()
             let preparedActive = activeSnapshot.map { PreparedVehicleState(snapshot: $0) }
             let preparedGarage = PreparedGarageVehicleRow.buildList(
                 from: allVehicles,
                 activeSnapshot: activeSnapshot,
-                currentOdometerText: preparedActive?.currentOdometerText
+                odometerTextsByVehicleId: odometerTexts
             )
 
             self.hasCompletedBootstrap = true

@@ -130,6 +130,21 @@ public final class OpenDiffClient {
         return result
     }
 
+    public func allVehicleOdometerTexts() -> [Int64: String] {
+        var result: [Int64: String] = [:]
+        result.reserveCapacity(vehicles.count)
+        for vehicle in vehicles {
+            if vehicle.id == selectedVehicleId {
+                if let currentOdometer {
+                    result[vehicle.id] = Formatting.odometer(currentOdometer)
+                }
+            } else if let odometer = try? database.currentOdometer(vehicleId: vehicle.id) {
+                result[vehicle.id] = Formatting.odometer(odometer)
+            }
+        }
+        return result
+    }
+
     // MARK: - Selection & Refresh
 
     public func selectVehicle(_ vehicleId: Int64?, referenceDate: String = Formatting.todayIsoDateString()) throws {
