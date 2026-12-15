@@ -262,11 +262,12 @@ private struct ModificationRow: View {
                     .openDiffNumeric()
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if let brand = row.brand {
                     Text(brand)
                         .fontWeight(.medium)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
 
                 StatusPill(text: row.category, color: .secondary)
@@ -274,11 +275,13 @@ private struct ModificationRow: View {
                 Text(row.installDateText)
                     .lineLimit(1)
                     .openDiffNumeric()
+                    .layoutPriority(2)
 
                 if let installOdometerText = row.installOdometerText {
                     Text(installOdometerText)
                         .lineLimit(1)
                         .openDiffNumeric()
+                        .layoutPriority(1)
                 }
             }
             .font(.caption)
@@ -438,25 +441,36 @@ private struct ModificationEditorSheet: View {
                 }
 
                 Section("Part Details") {
-                    TextField("Part Name (e.g., Bilstein B8 Struts)", text: $partName, axis: .vertical)
-                        .lineLimit(1...)
-                        .focused($focusedField, equals: .partName)
-                        .openDiffValidationHighlight(
-                            isInvalid: hasAttemptedSave && partNameValidationError != nil,
-                            message: partNameValidationError
-                        )
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Part Name")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("e.g., Bilstein B8 Struts", text: $partName, axis: .vertical)
+                            .lineLimit(1...)
+                            .focused($focusedField, equals: .partName)
+                    }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && partNameValidationError != nil,
+                        message: partNameValidationError
+                    )
 
-                    TextField("Brand / Manufacturer (Optional)", text: $brand)
-                        .submitLabel(.done)
-                        .focused($focusedField, equals: .brand)
+                    LabeledContent("Brand (Optional)") {
+                        TextField("Optional", text: $brand)
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.done)
+                            .focused($focusedField, equals: .brand)
+                    }
 
-                    TextField("Category (e.g., Suspension)", text: $category)
-                        .submitLabel(.done)
-                        .focused($focusedField, equals: .category)
-                        .openDiffValidationHighlight(
-                            isInvalid: hasAttemptedSave && categoryValidationError != nil,
-                            message: categoryValidationError
-                        )
+                    LabeledContent("Category") {
+                        TextField("e.g., Suspension", text: $category)
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.done)
+                            .focused($focusedField, equals: .category)
+                    }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && categoryValidationError != nil,
+                        message: categoryValidationError
+                    )
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -519,9 +533,14 @@ private struct ModificationEditorSheet: View {
                         Toggle("Track Maintenance Interval", isOn: $trackMaintenanceInterval)
 
                         if trackMaintenanceInterval {
-                            TextField("Service Name (Optional, Defaults to Part Name)", text: $linkedServiceType, axis: .vertical)
-                                .lineLimit(1...)
-                                .focused($focusedField, equals: .linkedServiceType)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Service Name (Optional)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                TextField("Defaults to Part Name", text: $linkedServiceType, axis: .vertical)
+                                    .lineLimit(1...)
+                                    .focused($focusedField, equals: .linkedServiceType)
+                            }
 
                             LabeledContent("Interval Miles (mi)") {
                                 NumericTextField(
@@ -563,9 +582,14 @@ private struct ModificationEditorSheet: View {
                 }
 
                 Section("Notes (Optional)") {
-                    TextField("Notes, torque specs, or part numbers", text: $notes, axis: .vertical)
-                        .lineLimit(2...)
-                        .focused($focusedField, equals: .notes)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Notes")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("Notes, torque specs, or part numbers", text: $notes, axis: .vertical)
+                            .lineLimit(2...)
+                            .focused($focusedField, equals: .notes)
+                    }
                 }
             }
             .scrollDismissesKeyboard(.interactively)

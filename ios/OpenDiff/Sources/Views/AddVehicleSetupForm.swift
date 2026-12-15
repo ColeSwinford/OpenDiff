@@ -171,43 +171,55 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
             }
 
             Section {
-                NumericTextField(
-                    placeholder: "Year (Optional for Equipment)",
-                    text: $yearText,
-                    keyboardType: .numberPad,
-                    isFocused: $isYearFocused
-                )
-                .openDiffNumeric()
+                LabeledContent("Year (Optional)") {
+                    NumericTextField(
+                        placeholder: "e.g., 2006",
+                        text: $yearText,
+                        keyboardType: .numberPad,
+                        textAlignment: .right,
+                        isFocused: $isYearFocused
+                    )
+                    .openDiffNumeric()
+                }
                 .openDiffValidationHighlight(
                     isInvalid: hasAttemptedSave && yearValidationError != nil,
                     message: yearValidationError
                 )
 
-                TextField("Make (e.g., Subaru, Honda)", text: $make)
-                    .textInputAutocapitalization(.words)
-                    .submitLabel(.done)
-                    .focused($focusedField, equals: .make)
-                    .openDiffValidationHighlight(
-                        isInvalid: hasAttemptedSave && makeValidationError != nil,
-                        message: makeValidationError
-                    )
-
-                TextField("Model (e.g., Outback, HRX217)", text: $model)
-                    .textInputAutocapitalization(.words)
-                    .submitLabel(.done)
-                    .focused($focusedField, equals: .model)
-                    .openDiffValidationHighlight(
-                        isInvalid: hasAttemptedSave && modelValidationError != nil,
-                        message: modelValidationError
-                    )
-
-                NumericTextField(
-                    placeholder: "Current Odometer (Optional)",
-                    text: $odometerText,
-                    keyboardType: .numberPad,
-                    isFocused: $isOdometerFocused
+                LabeledContent("Make") {
+                    TextField("e.g., Nissan", text: $make)
+                        .textInputAutocapitalization(.words)
+                        .multilineTextAlignment(.trailing)
+                        .submitLabel(.done)
+                        .focused($focusedField, equals: .make)
+                }
+                .openDiffValidationHighlight(
+                    isInvalid: hasAttemptedSave && makeValidationError != nil,
+                    message: makeValidationError
                 )
-                .openDiffNumeric()
+
+                LabeledContent("Model") {
+                    TextField("e.g., Altima", text: $model)
+                        .textInputAutocapitalization(.words)
+                        .multilineTextAlignment(.trailing)
+                        .submitLabel(.done)
+                        .focused($focusedField, equals: .model)
+                }
+                .openDiffValidationHighlight(
+                    isInvalid: hasAttemptedSave && modelValidationError != nil,
+                    message: modelValidationError
+                )
+
+                LabeledContent("Odometer (Optional)") {
+                    NumericTextField(
+                        placeholder: "e.g., 85,000",
+                        text: $odometerText,
+                        keyboardType: .numberPad,
+                        textAlignment: .right,
+                        isFocused: $isOdometerFocused
+                    )
+                    .openDiffNumeric()
+                }
                 .openDiffValidationHighlight(
                     isInvalid: hasAttemptedSave && odometerValidationError != nil,
                     message: odometerValidationError
@@ -219,21 +231,32 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
             }
 
             Section("Details (Optional)") {
-                TextField("VIN / Serial Number", text: $vin)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .focused($focusedField, equals: .vin)
+                LabeledContent("VIN / Serial") {
+                    TextField("Optional", text: $vin)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .multilineTextAlignment(.trailing)
+                        .submitLabel(.done)
+                        .focused($focusedField, equals: .vin)
+                }
 
-                TextField("License Plate", text: $licensePlate)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .focused($focusedField, equals: .licensePlate)
+                LabeledContent("License Plate") {
+                    TextField("Optional", text: $licensePlate)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .multilineTextAlignment(.trailing)
+                        .submitLabel(.done)
+                        .focused($focusedField, equals: .licensePlate)
+                }
 
-                TextField("Notes", text: $notes, axis: .vertical)
-                    .lineLimit(2...5)
-                    .focused($focusedField, equals: .notes)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Notes (Optional)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("Add optional vehicle or trim notes", text: $notes, axis: .vertical)
+                        .lineLimit(2...5)
+                        .focused($focusedField, equals: .notes)
+                }
             }
 
             Section {
@@ -645,17 +668,27 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
                 }
 
                 Section("Schedule") {
-                    TextField("Title (e.g., Engine Oil & Filter)", text: $title)
-                        .submitLabel(.done)
-                        .focused($focusedField, equals: .title)
-                        .openDiffValidationHighlight(
-                            isInvalid: hasAttemptedSave && titleValidationError != nil,
-                            message: titleValidationError
-                        )
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Title")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("e.g., Engine Oil & Filter", text: $title)
+                            .submitLabel(.done)
+                            .focused($focusedField, equals: .title)
+                    }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && titleValidationError != nil,
+                        message: titleValidationError
+                    )
 
-                    TextField("Description (Optional)", text: $description, axis: .vertical)
-                        .lineLimit(2...4)
-                        .focused($focusedField, equals: .description)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Description (Optional)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("Add optional service details", text: $description, axis: .vertical)
+                            .lineLimit(2...4)
+                            .focused($focusedField, equals: .description)
+                    }
                 }
 
                 Section("Intervals (At Least One)") {

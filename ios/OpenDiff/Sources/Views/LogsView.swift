@@ -140,15 +140,17 @@ struct LogsView: View {
                                     }
                                 }
                             } label: {
-                                Image(
-                                    systemName: serviceFilter == .all
-                                        ? "line.3.horizontal.decrease.circle"
-                                        : "line.3.horizontal.decrease.circle.fill"
-                                )
-                                .foregroundStyle(serviceFilter != .all ? Color.blue : Color.primary)
+                                if serviceFilter == .all {
+                                    Image(systemName: "line.3.horizontal.decrease.circle")
+                                        .foregroundStyle(.primary)
+                                } else {
+                                    Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, .blue)
+                                }
                             }
-                            .tint(serviceFilter != .all ? .blue : .primary)
                             .accessibilityLabel("Filter Service and Repairs")
+                            .accessibilityValue(serviceFilter.rawValue)
                         }
 
                         Button {
@@ -234,18 +236,27 @@ struct LogsView: View {
                             }
 
                             HStack(spacing: 6) {
-                                Image(systemName: row.kindSystemImage)
-                                    .font(.caption)
-                                Text(row.metadataDateText)
-                                    .lineLimit(1)
-                                    .openDiffNumeric()
+                                HStack(spacing: 4) {
+                                    Image(systemName: row.kindSystemImage)
+                                        .font(.caption)
+                                    Text(row.metadataDateText)
+                                        .lineLimit(1)
+                                        .openDiffNumeric()
+                                }
+                                .layoutPriority(2)
+
                                 Text("·")
+                                    .layoutPriority(2)
+
                                 Text(row.odometerText)
                                     .lineLimit(1)
                                     .openDiffNumeric()
+                                    .layoutPriority(1)
+
                                 if let category = row.categoryText {
                                     Text("· \(category)")
                                         .lineLimit(1)
+                                        .truncationMode(.tail)
                                 }
                             }
                             .font(.footnote)
@@ -476,15 +487,20 @@ private struct ServiceRecordEditorSheet: View {
                 }
 
                 Section(kind == .repair ? "Repair Record" : "Service Record") {
-                    TextField(
-                        kind == .repair
-                            ? "Description (e.g., Alternator Replacement)"
-                            : "Description (e.g., Oil Change)",
-                        text: $descriptionText,
-                        axis: .vertical
-                    )
-                    .lineLimit(1...)
-                    .focused($focusedField, equals: .description)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Description")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField(
+                            kind == .repair
+                                ? "e.g., Alternator Replacement"
+                                : "e.g., Oil Change",
+                            text: $descriptionText,
+                            axis: .vertical
+                        )
+                        .lineLimit(1...)
+                        .focused($focusedField, equals: .description)
+                    }
                     .openDiffValidationHighlight(
                         isInvalid: hasAttemptedSave && descriptionValidationError != nil,
                         message: descriptionValidationError
@@ -524,18 +540,26 @@ private struct ServiceRecordEditorSheet: View {
                 }
 
                 Section("Details (Optional)") {
-                    TextField(
-                        kind == .repair
-                            ? "Category (e.g., Drivetrain, Electrical)"
-                            : "Category (e.g., Maintenance, Inspection)",
-                        text: $category
-                    )
-                    .submitLabel(.done)
-                    .focused($focusedField, equals: .category)
+                    LabeledContent("Category") {
+                        TextField(
+                            kind == .repair
+                                ? "e.g., Drivetrain, Electrical"
+                                : "e.g., Maintenance, Inspection",
+                            text: $category
+                        )
+                        .multilineTextAlignment(.trailing)
+                        .submitLabel(.done)
+                        .focused($focusedField, equals: .category)
+                    }
 
-                    TextField("Notes", text: $notes, axis: .vertical)
-                        .lineLimit(2...)
-                        .focused($focusedField, equals: .notes)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Notes (Optional)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("Add service notes, part numbers, or shop details", text: $notes, axis: .vertical)
+                            .lineLimit(2...)
+                            .focused($focusedField, equals: .notes)
+                    }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -704,9 +728,14 @@ private struct EditOdometerEntrySheet: View {
 
                     IsoDatePickerRow(title: "Date", isoDate: $date)
 
-                    TextField("Note (Optional)", text: $notes, axis: .vertical)
-                        .lineLimit(2...)
-                        .focused($isNotesFocused)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Notes (Optional)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("Add optional note", text: $notes, axis: .vertical)
+                            .lineLimit(2...)
+                            .focused($isNotesFocused)
+                    }
                 }
             }
             .scrollDismissesKeyboard(.interactively)

@@ -246,4 +246,10 @@ final class FormattingTests: XCTestCase {
         XCTAssertNil(Formatting.maintenanceCountdown(neither))
         XCTAssertTrue(Formatting.visibleCountdownMetrics(for: neither).isEmpty)
     }
+
+    func testShortDisplayDateUsesConciseCachedFormatter() {
+        XCTAssertEqual(Formatting.shortDisplayDate(fromIsoDate: "2026-12-15"), "Dec 15, 2026")
+        XCTAssertEqual(Formatting.shortDisplayDate(fromIsoDate: "2026-01-05"), "Jan 5, 2026")
+        XCTAssertEqual(Formatting.shortDisplayDate(fromIsoDate: "not-a-date"), "not-a-date")
+    }
 }

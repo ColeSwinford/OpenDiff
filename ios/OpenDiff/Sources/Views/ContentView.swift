@@ -140,24 +140,18 @@ struct VehiclePickerMenu: View {
                     }
                 }
             } label: {
-                HStack(spacing: 6) {
+                HStack(alignment: .center, spacing: 6) {
                     if let selected = store.selectedVehicle {
-                        if let iconImage = VehicleMenuIconRenderer.renderIcon(
-                            for: selected,
-                            size: 22,
-                            colorScheme: colorScheme,
-                            displayScale: displayScale
-                        ) {
-                            Image(uiImage: iconImage)
-                                .renderingMode(.original)
-                        } else {
-                            VehicleAvatarView(icon: selected.icon, colorHex: selected.colorHex, size: 22)
-                        }
+                        VehicleAvatarView(icon: selected.icon, colorHex: selected.colorHex, size: 22)
                     }
                     Text(store.selectedVehicle.map(Formatting.vehicleTitle) ?? "Select Vehicle")
+                        .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: true, vertical: false)
                     Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
             }
         }

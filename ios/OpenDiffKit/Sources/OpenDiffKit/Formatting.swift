@@ -329,6 +329,39 @@ public enum Formatting {
         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ]
 
+    private final class LockedShortDisplayDateFormatter: @unchecked Sendable {
+        private let lock = NSLock()
+        private let formatter: DateFormatter
+
+        init(calendar: Calendar) {
+            let df = DateFormatter()
+            df.calendar = calendar
+            df.timeZone = calendar.timeZone
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = "MMM d, yyyy"
+            self.formatter = df
+        }
+
+        func string(from date: Date) -> String {
+            lock.lock()
+            defer { lock.unlock() }
+            return formatter.string(from: date)
+        }
+    }
+
+    private static let cachedShortDisplayDateFormatter = LockedShortDisplayDateFormatter(
+        calendar: cachedCurrentGregorianCalendar
+    )
+
+    /// Formats a validated ISO-8601 `"YYYY-MM-DD"` date concisely (e.g., `"Dec 15, 2026"`)
+    /// using a cached `DateFormatter` wrapped for strict `Sendable` safety.
+    public static func shortDisplayDate(fromIsoDate raw: String) -> String {
+        guard let parsed = date(fromIsoDate: raw) else {
+            return raw
+        }
+        return cachedShortDisplayDateFormatter.string(from: parsed)
+    }
+
     /// Formats `"YYYY-MM-DD"` as a compact chart label like `"May 14"` without allocating `DateFormatter`.
     public static func shortDateLabel(fromIsoDate raw: String) -> String {
         let bytes = Array(raw.utf8)

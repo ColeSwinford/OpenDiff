@@ -124,12 +124,14 @@ struct FuelView: View {
                             Text(segment.dateRangeText)
                                 .font(.subheadline.weight(.medium))
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                                 .openDiffNumeric()
                             Spacer()
                             Text(segment.economyText)
                                 .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
                                 .openDiffNumeric()
+                                .layoutPriority(1)
                         }
 
                         HStack(spacing: 12) {
@@ -465,9 +467,14 @@ private struct AddFuelEntrySheet: View {
                 }
 
                 Section("Notes (Optional)") {
-                    TextField("Station / Notes", text: $notes, axis: .vertical)
-                        .lineLimit(2...)
-                        .focused($isNotesFocused)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Notes")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("Station, fuel grade, or trip notes", text: $notes, axis: .vertical)
+                            .lineLimit(2...)
+                            .focused($isNotesFocused)
+                    }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -514,18 +521,18 @@ private struct AddFuelEntrySheet: View {
         validationMessage: String?
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let badge {
-                HStack {
-                    Text(label)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer()
+            HStack {
+                Text(label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                if let badge {
                     ScanFieldBadge(kind: badge)
                 }
             }
             NumericTextField(
-                placeholder: badge == nil ? label : placeholder,
+                placeholder: placeholder,
                 text: text,
                 keyboardType: keyboardType,
                 isFocused: isFocused

@@ -79,7 +79,7 @@ public struct PreparedMaintenanceRow: Equatable, Sendable, Identifiable {
         self.daysIsOverdue = daysOverdue
         self.combinedCountdownText = combined
         self.dueOdometerText = evaluation.dueOdometer.map { "Due at \(Formatting.odometer($0))" }
-        self.dueDateText = evaluation.dueDate.map { "Due on \($0)" }
+        self.dueDateText = evaluation.dueDate.map { "Due \(Formatting.shortDisplayDate(fromIsoDate: $0))" }
         self.notes = evaluation.rule.notes.flatMap { $0.isEmpty ? nil : $0 }
         let hasMileageInterval = evaluation.rule.intervalOdometer != nil
         let hasDaysInterval = evaluation.rule.intervalDays != nil
@@ -108,14 +108,15 @@ public struct PreparedServiceRow: Equatable, Sendable, Identifiable {
 
     public init(record: ServiceRecord) {
         let kindTitle = Formatting.serviceKindTitle(record.kind)
+        let formattedDate = Formatting.shortDisplayDate(fromIsoDate: record.date)
         self.id = record.id
         self.kind = record.kind
         self.kindTitle = kindTitle
         self.kindSystemImage = record.kind == .repair ? "wrench.and.screwdriver" : "wrench"
         self.descriptionText = record.description
         self.costText = Formatting.cents(record.costCents)
-        self.dateText = record.date
-        self.metadataDateText = "\(kindTitle) · \(record.date)"
+        self.dateText = formattedDate
+        self.metadataDateText = "\(kindTitle) · \(formattedDate)"
         self.odometerText = Formatting.odometer(record.odometer)
         self.categoryText = record.category.flatMap { $0.isEmpty ? nil : $0 }
         self.notes = record.notes.flatMap { $0.isEmpty ? nil : $0 }
@@ -131,7 +132,7 @@ public struct PreparedOdometerRow: Equatable, Sendable, Identifiable {
     public init(entry: OdometerEntry) {
         self.id = entry.id
         self.odometerText = Formatting.odometer(entry.odometer)
-        self.dateText = entry.date
+        self.dateText = Formatting.shortDisplayDate(fromIsoDate: entry.date)
         self.notes = entry.notes.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
@@ -147,7 +148,9 @@ public struct PreparedFuelSegmentRow: Equatable, Sendable, Identifiable {
 
     public init(id: Int, segment: FuelSegment) {
         self.id = id
-        self.dateRangeText = "\(segment.startDate) → \(segment.endDate)"
+        let startDisplay = Formatting.shortDisplayDate(fromIsoDate: segment.startDate)
+        let endDisplay = Formatting.shortDisplayDate(fromIsoDate: segment.endDate)
+        self.dateRangeText = "\(startDisplay) → \(endDisplay)"
         self.economyText = segment.economyHundredths.map {
             "\(Formatting.economyHundredths($0)) MPG"
         } ?? "--"
@@ -176,7 +179,7 @@ public struct PreparedFuelRow: Equatable, Sendable, Identifiable {
                 volumeMilliunits: entry.fuelMilliunits
             )
         self.id = entry.id
-        self.dateText = entry.date
+        self.dateText = Formatting.shortDisplayDate(fromIsoDate: entry.date)
         self.costText = Formatting.cents(entry.costCents)
         self.odometerText = entry.odometer.map(Formatting.odometer)
         self.volumeText = "\(Formatting.milliunits(entry.fuelMilliunits)) gal"
@@ -223,7 +226,7 @@ public struct PreparedModRow: Equatable, Sendable, Identifiable {
         self.partName = modification.partName
         self.brand = modification.brand.flatMap { $0.isEmpty ? nil : $0 }
         self.category = modification.category
-        self.installDateText = modification.installDate
+        self.installDateText = Formatting.shortDisplayDate(fromIsoDate: modification.installDate)
         self.installOdometerText = modification.installOdometer.map(Formatting.odometer)
         self.costText = Formatting.cents(modification.costCents)
         self.linkedRuleId = linkedEvaluation?.rule.id ?? modification.maintenanceRuleId

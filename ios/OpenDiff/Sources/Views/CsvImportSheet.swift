@@ -136,9 +136,10 @@ struct CsvImportSheet: View {
                                 Text(isImporting ? "Importing…" : importButtonTitle)
                                     .fontWeight(.semibold)
                             }
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                         }
                         .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
                         .disabled(isImporting || activeImportKind == nil)
                     }
                 }

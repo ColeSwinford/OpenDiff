@@ -99,8 +99,10 @@ struct GarageView: View {
                             }
                         } label: {
                             Image(systemName: "pencil")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 32, height: 32)
+                                .background(Color(.tertiarySystemFill), in: Circle())
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
@@ -308,53 +310,73 @@ private struct VehicleEditorSheet: View {
                 }
 
                 Section("Vehicle or Equipment") {
-                    NumericTextField(
-                        placeholder: "Year (Optional for Equipment)",
-                        text: $yearText,
-                        keyboardType: .numberPad,
-                        isFocused: $isYearFocused
-                    )
-                    .openDiffNumeric()
+                    LabeledContent("Year (Optional)") {
+                        NumericTextField(
+                            placeholder: "e.g., 2006",
+                            text: $yearText,
+                            keyboardType: .numberPad,
+                            textAlignment: .right,
+                            isFocused: $isYearFocused
+                        )
+                        .openDiffNumeric()
+                    }
                     .openDiffValidationHighlight(
                         isInvalid: hasAttemptedSave && yearValidationError != nil,
                         message: yearValidationError
                     )
 
-                    TextField("Make (e.g., Subaru, Honda)", text: $make)
-                        .textInputAutocapitalization(.words)
-                        .submitLabel(.done)
-                        .focused($focusedField, equals: .make)
-                        .openDiffValidationHighlight(
-                            isInvalid: hasAttemptedSave && makeValidationError != nil,
-                            message: makeValidationError
-                        )
+                    LabeledContent("Make") {
+                        TextField("e.g., Nissan", text: $make)
+                            .textInputAutocapitalization(.words)
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.done)
+                            .focused($focusedField, equals: .make)
+                    }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && makeValidationError != nil,
+                        message: makeValidationError
+                    )
 
-                    TextField("Model (e.g., Outback, HRX217)", text: $model)
-                        .textInputAutocapitalization(.words)
-                        .submitLabel(.done)
-                        .focused($focusedField, equals: .model)
-                        .openDiffValidationHighlight(
-                            isInvalid: hasAttemptedSave && modelValidationError != nil,
-                            message: modelValidationError
-                        )
+                    LabeledContent("Model") {
+                        TextField("e.g., Altima", text: $model)
+                            .textInputAutocapitalization(.words)
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.done)
+                            .focused($focusedField, equals: .model)
+                    }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && modelValidationError != nil,
+                        message: modelValidationError
+                    )
                 }
 
                 Section("Details (Optional)") {
-                    TextField("VIN / Serial Number", text: $vin)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .focused($focusedField, equals: .vin)
+                    LabeledContent("VIN / Serial") {
+                        TextField("Optional", text: $vin)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.done)
+                            .focused($focusedField, equals: .vin)
+                    }
 
-                    TextField("License Plate", text: $licensePlate)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .focused($focusedField, equals: .licensePlate)
+                    LabeledContent("License Plate") {
+                        TextField("Optional", text: $licensePlate)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.done)
+                            .focused($focusedField, equals: .licensePlate)
+                    }
 
-                    TextField("Notes", text: $notes, axis: .vertical)
-                        .lineLimit(2...5)
-                        .focused($focusedField, equals: .notes)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Notes (Optional)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("Add optional vehicle or trim notes", text: $notes, axis: .vertical)
+                            .lineLimit(2...5)
+                            .focused($focusedField, equals: .notes)
+                    }
                 }
             }
             .scrollDismissesKeyboard(.interactively)

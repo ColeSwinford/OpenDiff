@@ -267,9 +267,11 @@ struct FuelAnalyticsView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            Text("\(activeBucket.totalSpendText) (\(activeBucket.fillCount))")
+                            Text("\(activeBucket.totalSpendText) · \(activeBucket.fillCount) fill\(activeBucket.fillCount == 1 ? "" : "s")")
                                 .font(.headline)
                                 .foregroundStyle(.indigo)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                                 .openDiffNumeric()
                         }
                     } else {
@@ -354,6 +356,7 @@ private struct FuelKpiCell: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
             Text(value)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(accent)

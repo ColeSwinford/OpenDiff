@@ -187,6 +187,8 @@ struct VehicleAnalyticsView: View {
                             Spacer()
                             Text("\(activeMonth.formattedSpend) · \(activeMonth.formattedDistance)")
                                 .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                                 .openDiffNumeric()
                         }
                     } else {

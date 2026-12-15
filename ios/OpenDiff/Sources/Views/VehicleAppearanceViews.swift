@@ -327,6 +327,7 @@ private struct VehicleIconGlyph: View {
 enum UnusedVehicleFocusField: Hashable {}
 
 struct VehicleAppearancePicker<FocusValue: Hashable>: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var icon: String
     @Binding var colorHex: String
     var focusedField: FocusState<FocusValue?>.Binding?
@@ -352,6 +353,33 @@ struct VehicleAppearancePicker<FocusValue: Hashable>: View {
 
     private var normalizedHex: String {
         VehicleColorPalette.normalizeHex(colorHex)
+    }
+
+    private var activeColor: Color {
+        VehicleColorPalette.color(fromHex: normalizedHex)
+    }
+
+    private var activeTileOutlineColor: Color? {
+        let luminance = VehicleColorPalette.relativeLuminance(fromHex: normalizedHex)
+        if colorScheme == .dark && luminance < 0.09 {
+            return Color.white.opacity(0.42)
+        }
+        if colorScheme == .light && luminance > 0.58 {
+            return Color.black.opacity(0.28)
+        }
+        return nil
+    }
+
+    private var activeTileBorderColor: Color {
+        activeTileOutlineColor ?? activeColor
+    }
+
+    private var activeTileFillColor: Color {
+        let luminance = VehicleColorPalette.relativeLuminance(fromHex: normalizedHex)
+        if (colorScheme == .dark && luminance < 0.09) || (colorScheme == .light && luminance > 0.58) {
+            return Color(.secondarySystemFill)
+        }
+        return activeColor.opacity(0.14)
     }
 
     private var selectedSwatchName: String? {
@@ -399,26 +427,28 @@ struct VehicleAppearancePicker<FocusValue: Hashable>: View {
                             VehicleIconGlyph(
                                 icon: preset.rawValue,
                                 resolvedEmoji: preset.label,
-                                size: 28
+                                size: 28,
+                                outlineColor: isSelected ? activeTileOutlineColor : nil
                             )
+                            .foregroundStyle(isSelected ? activeColor : .primary)
                             .frame(height: 22)
 
                             Text(preset.label)
-                                .font(.caption2.weight(.medium))
+                                .font(.caption2.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                         .padding(.horizontal, 4)
-                        .foregroundStyle(isSelected ? Color.accentColor : .primary)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isSelected ? Color.accentColor.opacity(0.14) : Color(.secondarySystemFill))
+                                .fill(isSelected ? activeTileFillColor : Color(.secondarySystemFill))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                                .strokeBorder(isSelected ? activeTileBorderColor : Color.clear, lineWidth: 1.5)
                         )
                     }
                     .buttonStyle(.plain)
@@ -468,8 +498,8 @@ struct VehicleAppearancePicker<FocusValue: Hashable>: View {
 
                                 if isSelected {
                                     Circle()
-                                        .strokeBorder(Color.accentColor, lineWidth: 2)
-                                        .frame(width: 36, height: 36)
+                                        .strokeBorder(Color.primary, lineWidth: 2)
+                                        .frame(width: 37, height: 37)
                                 }
                             }
                             .frame(width: 44, height: 44)

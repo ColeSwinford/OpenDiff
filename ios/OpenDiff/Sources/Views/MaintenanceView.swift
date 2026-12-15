@@ -496,9 +496,14 @@ private struct CompleteMaintenanceSheet: View {
                         message: costValidationError
                     )
 
-                    TextField("Notes (Optional)", text: $notes, axis: .vertical)
-                        .lineLimit(2...)
-                        .focused($isNotesFocused)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Notes (Optional)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("Add optional service notes", text: $notes, axis: .vertical)
+                            .lineLimit(2...)
+                            .focused($isNotesFocused)
+                    }
                 } header: {
                     Text("Service Details")
                 } footer: {
@@ -850,17 +855,27 @@ private struct MaintenanceRuleEditorSheet: View {
             }
 
             Section("Rule") {
-                TextField("Name (e.g., Oil Change)", text: $name, axis: .vertical)
-                    .lineLimit(1...)
-                    .focused($focusedField, equals: .name)
-                    .openDiffValidationHighlight(
-                        isInvalid: hasAttemptedSave && nameValidationError != nil,
-                        message: nameValidationError
-                    )
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Rule Name")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("e.g., Oil Change", text: $name, axis: .vertical)
+                        .lineLimit(1...)
+                        .focused($focusedField, equals: .name)
+                }
+                .openDiffValidationHighlight(
+                    isInvalid: hasAttemptedSave && nameValidationError != nil,
+                    message: nameValidationError
+                )
 
-                TextField("Notes (Optional)", text: $notes, axis: .vertical)
-                    .lineLimit(2...)
-                    .focused($focusedField, equals: .notes)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Notes (Optional)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("Add interval or fluid notes", text: $notes, axis: .vertical)
+                        .lineLimit(2...)
+                        .focused($focusedField, equals: .notes)
+                }
             }
 
             Section("Intervals (At Least One)") {

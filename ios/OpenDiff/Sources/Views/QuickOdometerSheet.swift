@@ -94,22 +94,28 @@ struct QuickOdometerSheet: View {
                 }
 
                 Section("New Reading") {
-                    HStack(spacing: 8) {
-                        NumericTextField(
-                            placeholder: "Odometer (mi)",
-                            text: $odometerText,
-                            keyboardType: .numberPad,
-                            isFocused: $isOdometerFocused
-                        )
-                        .openDiffNumeric()
-
-                        if let positiveDelta {
-                            StatusPill(
-                                text: "+\(Formatting.odometer(positiveDelta))",
-                                systemImage: "arrow.up.right",
-                                color: .green
+                    VStack(alignment: .leading, spacing: 6) {
+                        LabeledContent("Odometer (mi)") {
+                            NumericTextField(
+                                placeholder: "Required",
+                                text: $odometerText,
+                                keyboardType: .numberPad,
+                                textAlignment: .right,
+                                isFocused: $isOdometerFocused
                             )
                             .openDiffNumeric()
+                        }
+
+                        if let positiveDelta {
+                            HStack {
+                                Spacer()
+                                StatusPill(
+                                    text: "+\(Formatting.odometer(positiveDelta))",
+                                    systemImage: "arrow.up.right",
+                                    color: .green
+                                )
+                                .openDiffNumeric()
+                            }
                         }
                     }
                     .openDiffValidationHighlight(
@@ -128,9 +134,14 @@ struct QuickOdometerSheet: View {
 
                     IsoDatePickerRow(title: "Date", isoDate: $date)
 
-                    TextField("Note (Optional)", text: $notes)
-                        .submitLabel(.done)
-                        .focused($isNotesFocused)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Notes (Optional)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("Add optional note", text: $notes)
+                            .submitLabel(.done)
+                            .focused($isNotesFocused)
+                    }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
