@@ -246,11 +246,11 @@ struct VehicleAnalyticsView: View {
     private func color(for category: OwnershipCostCategory) -> Color {
         switch category {
         case .fuel:
-            .blue
+            return .blue
         case .service:
-            .orange
+            return .orange
         case .modifications:
-            .purple
+            return .purple
         }
     }
 

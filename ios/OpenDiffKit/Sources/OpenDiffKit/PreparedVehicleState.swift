@@ -652,9 +652,13 @@ public struct PreparedVehicleState: Equatable, Sendable {
     public let fuelEntriesById: [Int64: FuelEntry]
     public let modificationsById: [Int64: Modification]
 
+    public init(snapshot: VehicleDashboardSnapshot) {
+        self.init(snapshot: snapshot, referenceDate: Formatting.todayIsoDateString())
+    }
+
     public init(
         snapshot: VehicleDashboardSnapshot,
-        referenceDate: String = Formatting.todayIsoDateString()
+        referenceDate: String
     ) {
         let title = Formatting.vehicleTitle(snapshot.vehicle)
         let odomText = snapshot.currentOdometer.map(Formatting.odometer)

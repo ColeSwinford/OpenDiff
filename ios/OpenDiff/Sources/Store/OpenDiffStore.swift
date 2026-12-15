@@ -146,7 +146,7 @@ final class OpenDiffStore: ObservableObject {
             let bootstrapSnapshot = client.bootstrapSnapshot
             let activeSnapshot = client.activeVehicleSnapshot
             let allVehicles = client.vehicles
-            let preparedActive = activeSnapshot.map(PreparedVehicleState.init(snapshot:))
+            let preparedActive = activeSnapshot.map { PreparedVehicleState(snapshot: $0) }
             let preparedGarage = PreparedGarageVehicleRow.buildList(
                 from: allVehicles,
                 activeSnapshot: activeSnapshot,
