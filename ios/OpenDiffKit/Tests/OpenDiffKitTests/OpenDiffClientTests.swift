@@ -2412,4 +2412,222 @@ final class OpenDiffClientTests: XCTestCase {
         XCTAssertEqual(measuredItemCount, 1_000)
         XCTAssertGreaterThan(measuredCharCount, 0)
     }
+
+    func testPreparedFuelAnalyticsComputesFullTankRangesPricePointsAndMonthlySpend() async throws {
+        let refDate = "2026-12-15"
+        let worker = try await OpenDiffBackgroundWorker.openInMemory(referenceDate: refDate)
+        let vehicleResult = try await worker.createVehicle(
+            NewVehicle(
+                year: 2024,
+                make: "Subaru",
+                model: "WRX",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "car",
+                colorHex: "#2563EB"
+            ),
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+        let vehicle = vehicleResult.value
+
+        // Fill-ups spanning > 1 year plus a trailing partial tank that must not emit a full-tank segment.
+        let fillInputs: [(date: String, odometer: Int64, fuelMilli: Int64, costCents: Int64, full: Bool)] = [
+            ("2025-10-10", 10_000, 10_000, 3_000, true),   // baseline (All only for price/spend)
+            ("2026-02-15", 10_300, 10_000, 3_200, true),   // 30.00 MPG (1Y, All)
+            ("2026-07-10", 10_600, 10_000, 3_400, true),   // 30.00 MPG (6M, 1Y, All)
+            ("2026-10-05", 10_950, 10_000, 3_600, true),   // 35.00 MPG (3M, 6M, 1Y, All)
+            ("2026-11-12", 11_200, 10_000, 3_800, true),   // 25.00 MPG (3M, 6M, 1Y, All)
+            ("2026-12-01", 11_300, 5_000, 2_000, false),   // partial tank (unitPrice & monthlySpend only)
+        ]
+
+        var lastPrepared: PreparedVehicleState?
+        for fill in fillInputs {
+            let result = try await worker.createFuelEntry(
+                NewFuelEntry(
+                    vehicleId: vehicle.id,
+                    date: fill.date,
+                    odometer: fill.odometer,
+                    fuelMilliunits: fill.fuelMilli,
+                    costCents: fill.costCents,
+                    isFullTank: fill.full,
+                    missedFillUp: false,
+                    notes: nil
+                ),
+                includeEvaluations: false,
+                referenceDate: refDate
+            )
+            lastPrepared = result.preparedVehicleState
+        }
+
+        let analytics = try XCTUnwrap(lastPrepared?.fuelAnalytics)
+        XCTAssertTrue(analytics.hasAnyFuelEntries)
+        XCTAssertEqual(analytics.unitPricePoints.count, 6)
+        XCTAssertEqual(analytics.monthlySpend.count, 6)
+        XCTAssertEqual(analytics.totalSpendText, "$190.00")
+
+        // All range: 4 full-tank segments (baseline + partial tank excluded from segment curve).
+        let allSlice = analytics.slice(for: .all)
+        XCTAssertTrue(allSlice.hasEnoughEconomyData)
+        XCTAssertEqual(allSlice.points.map(\.isoDate), ["2026-02-15", "2026-07-10", "2026-10-05", "2026-11-12"])
+        XCTAssertEqual(allSlice.points.map(\.economy), [30.0, 30.0, 35.0, 25.0])
+        XCTAssertEqual(allSlice.averageEconomyText, "30.00 MPG")
+
+        // 1Y (>= 2025-12-15): excludes 2025-10-10 entry from unit prices and monthly spend.
+        let oneYearSlice = analytics.slice(for: .oneYear)
+        XCTAssertEqual(oneYearSlice.points.count, 4)
+        XCTAssertEqual(oneYearSlice.unitPricePoints.count, 5)
+        XCTAssertEqual(oneYearSlice.monthlySpend.count, 5)
+        XCTAssertEqual(oneYearSlice.totalSpendText, "$160.00")
+
+        // 6M (>= 2026-06-15): includes Jul, Oct, Nov, Dec entries; 3 full-tank economy points.
+        let sixMonthSlice = analytics.slice(for: .sixMonths)
+        XCTAssertEqual(sixMonthSlice.points.map(\.isoDate), ["2026-07-10", "2026-10-05", "2026-11-12"])
+        XCTAssertEqual(sixMonthSlice.unitPricePoints.count, 4)
+        XCTAssertEqual(sixMonthSlice.monthlySpend.count, 4)
+        XCTAssertEqual(sixMonthSlice.totalSpendText, "$128.00")
+
+        // 3M (>= 2026-09-15): includes Oct, Nov, Dec entries; 2 full-tank economy points + partial Dec price/spend.
+        let threeMonthSlice = analytics.slice(for: .threeMonths)
+        XCTAssertTrue(threeMonthSlice.hasEnoughEconomyData)
+        XCTAssertEqual(threeMonthSlice.points.map(\.isoDate), ["2026-10-05", "2026-11-12"])
+        XCTAssertEqual(threeMonthSlice.averageEconomyText, "30.00 MPG")
+        XCTAssertEqual(threeMonthSlice.unitPricePoints.map(\.isoDate), ["2026-10-05", "2026-11-12", "2026-12-01"])
+        XCTAssertEqual(threeMonthSlice.unitPricePoints.last?.priceText, "$4.000 /gal")
+        XCTAssertEqual(threeMonthSlice.averageUnitPriceText, "$3.760 /gal")
+        XCTAssertEqual(threeMonthSlice.monthlySpend.map(\.monthKey), ["2026-10", "2026-11", "2026-12"])
+        XCTAssertEqual(threeMonthSlice.totalSpendText, "$94.00")
+    }
+
+    func testPreparedVehicleAnalyticsComputesOwnershipCostModCategoriesAndMonthlyActivity() async throws {
+        let refDate = "2026-12-15"
+        let worker = try await OpenDiffBackgroundWorker.openInMemory(referenceDate: refDate)
+        let vehicleResult = try await worker.createVehicle(
+            NewVehicle(
+                year: 2022,
+                make: "Toyota",
+                model: "GR86",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "car",
+                colorHex: "#DC2626"
+            ),
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+        let vehicle = vehicleResult.value
+
+        // 1. Seed initial baseline odometer + service record at identical mileage (0 tracked distance -> "—").
+        let firstService = try await worker.createServiceRecord(
+            NewServiceRecord(
+                vehicleId: vehicle.id,
+                date: "2026-11-01",
+                odometer: 10_000,
+                description: "Pre-purchase inspection",
+                costCents: 5_000,
+                category: "Inspection",
+                notes: nil,
+                kind: .service
+            ),
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+        let zeroDistanceAnalytics = try XCTUnwrap(firstService.preparedVehicleState?.vehicleAnalytics)
+        XCTAssertEqual(zeroDistanceAnalytics.totalSpendCents, 5_000)
+        XCTAssertEqual(zeroDistanceAnalytics.totalSpendText, "$50.00")
+        XCTAssertEqual(zeroDistanceAnalytics.trackedDistance, 0)
+        XCTAssertEqual(zeroDistanceAnalytics.costPerDistanceText, "—")
+
+        // 2. Add fuel & service in Nov and two categorized modifications in Dec (+1,000 mi total span).
+        _ = try await worker.createFuelEntry(
+            NewFuelEntry(
+                vehicleId: vehicle.id,
+                date: "2026-11-15",
+                odometer: 10_500,
+                fuelMilliunits: 12_000,
+                costCents: 4_000,
+                isFullTank: true,
+                missedFillUp: false,
+                notes: nil
+            ),
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+        _ = try await worker.createServiceRecord(
+            NewServiceRecord(
+                vehicleId: vehicle.id,
+                date: "2026-11-20",
+                odometer: 10_600,
+                description: "Synthetic oil change",
+                costCents: 10_000,
+                category: "Maintenance",
+                notes: nil,
+                kind: .service
+            ),
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+        _ = try await worker.createModification(
+            NewModification(
+                vehicleId: vehicle.id,
+                partName: "Track Pad Kit",
+                brand: "Ferodo",
+                category: "Brakes",
+                installDate: "2026-12-03",
+                installOdometer: nil,
+                costCents: 10_000,
+                notes: nil,
+                maintenanceRuleId: nil
+            ),
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+        let finalResult = try await worker.createModification(
+            NewModification(
+                vehicleId: vehicle.id,
+                partName: "Coilover Kit",
+                brand: "Ohlins",
+                category: "Suspension",
+                installDate: "2026-12-10",
+                installOdometer: 11_000,
+                costCents: 30_000,
+                notes: nil,
+                maintenanceRuleId: nil
+            ),
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+
+        let analytics = try XCTUnwrap(finalResult.preparedVehicleState?.vehicleAnalytics)
+        XCTAssertTrue(analytics.hasSpendData)
+        // 4,000 fuel + 15,000 service + 40,000 mods = 59,000 cents ($590.00) over 1,000 mi -> $0.59 /mi.
+        XCTAssertEqual(analytics.totalSpendCents, 59_000)
+        XCTAssertEqual(analytics.totalSpendText, "$590.00")
+        XCTAssertEqual(analytics.trackedDistance, 1_000)
+        XCTAssertEqual(analytics.costPerDistanceText, "$0.59 /mi")
+        XCTAssertEqual(
+            analytics.categorySplitSummaryText,
+            "Fuel $40.00 · Service $150.00 · Mods $400.00"
+        )
+
+        XCTAssertEqual(analytics.ownershipSlices.count, 3)
+        XCTAssertEqual(analytics.ownershipSlices[0].category, .fuel)
+        XCTAssertEqual(analytics.ownershipSlices[0].totalCents, 4_000)
+        XCTAssertEqual(analytics.ownershipSlices[1].category, .service)
+        XCTAssertEqual(analytics.ownershipSlices[1].totalCents, 15_000)
+        XCTAssertEqual(analytics.ownershipSlices[2].category, .modifications)
+        XCTAssertEqual(analytics.ownershipSlices[2].totalCents, 40_000)
+
+        // Sorted descending by total spend: Suspension ($300) then Brakes ($100).
+        XCTAssertEqual(analytics.modCategorySpend.map(\.category), ["Suspension", "Brakes"])
+        XCTAssertEqual(analytics.modCategorySpend.map(\.totalCents), [30_000, 10_000])
+
+        // Monthly activity chronologically across 2026-11 (+600 mi, $190) and 2026-12 (+400 mi, $400).
+        XCTAssertEqual(analytics.monthlyActivity.map(\.monthKey), ["2026-11", "2026-12"])
+        XCTAssertEqual(analytics.monthlyActivity.map(\.distanceDriven), [600, 400])
+        XCTAssertEqual(analytics.monthlyActivity.map(\.totalSpendCents), [19_000, 40_000])
+        XCTAssertEqual(analytics.monthlyActivity.map(\.formattedSpend), ["$190.00", "$400.00"])
+    }
 }

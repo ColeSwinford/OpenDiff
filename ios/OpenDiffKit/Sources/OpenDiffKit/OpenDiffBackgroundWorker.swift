@@ -140,15 +140,22 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        let payload = makeBootstrapPayload(for: client, evaluationsByVehicle: evaluations)
+        let payload = makeBootstrapPayload(
+            for: client,
+            evaluationsByVehicle: evaluations,
+            referenceDate: referenceDate
+        )
         let worker = OpenDiffBackgroundWorker(client: client)
         return (worker, payload)
     }
 
     private nonisolated static func preparePresentationState(
-        for snapshot: AppBootstrapSnapshot
+        for snapshot: AppBootstrapSnapshot,
+        referenceDate: String = Formatting.todayIsoDateString()
     ) -> (vehicleState: PreparedVehicleState?, garageVehicles: [PreparedGarageVehicleRow]) {
-        let vehicleState = snapshot.activeSnapshot.map(PreparedVehicleState.init(snapshot:))
+        let vehicleState = snapshot.activeSnapshot.map {
+            PreparedVehicleState(snapshot: $0, referenceDate: referenceDate)
+        }
         let garageVehicles = PreparedGarageVehicleRow.buildList(
             from: snapshot.vehicles,
             activeSnapshot: snapshot.activeSnapshot,
@@ -159,10 +166,11 @@ public actor OpenDiffBackgroundWorker {
 
     private nonisolated static func makeBootstrapPayload(
         for client: OpenDiffClient,
-        evaluationsByVehicle: [Int64: [MaintenanceEvaluation]]
+        evaluationsByVehicle: [Int64: [MaintenanceEvaluation]],
+        referenceDate: String = Formatting.todayIsoDateString()
     ) -> OpenDiffBootstrapPayload {
         let snapshot = client.bootstrapSnapshot
-        let prepared = preparePresentationState(for: snapshot)
+        let prepared = preparePresentationState(for: snapshot, referenceDate: referenceDate)
         return OpenDiffBootstrapPayload(
             snapshot: snapshot,
             preparedVehicleState: prepared.vehicleState,
@@ -174,17 +182,23 @@ public actor OpenDiffBackgroundWorker {
     }
 
     private func makeBootstrapPayload(
-        evaluationsByVehicle: [Int64: [MaintenanceEvaluation]]
+        evaluationsByVehicle: [Int64: [MaintenanceEvaluation]],
+        referenceDate: String = Formatting.todayIsoDateString()
     ) -> OpenDiffBootstrapPayload {
-        Self.makeBootstrapPayload(for: client, evaluationsByVehicle: evaluationsByVehicle)
+        Self.makeBootstrapPayload(
+            for: client,
+            evaluationsByVehicle: evaluationsByVehicle,
+            referenceDate: referenceDate
+        )
     }
 
     private func makeSnapshotResult(
         previousEvaluations: [Int64: [MaintenanceEvaluation]] = [:],
-        currentEvaluations: [Int64: [MaintenanceEvaluation]] = [:]
+        currentEvaluations: [Int64: [MaintenanceEvaluation]] = [:],
+        referenceDate: String = Formatting.todayIsoDateString()
     ) -> WorkerSnapshotResult {
         let snapshot = client.bootstrapSnapshot
-        let prepared = Self.preparePresentationState(for: snapshot)
+        let prepared = Self.preparePresentationState(for: snapshot, referenceDate: referenceDate)
         return WorkerSnapshotResult(
             snapshot: snapshot,
             preparedVehicleState: prepared.vehicleState,
@@ -199,10 +213,11 @@ public actor OpenDiffBackgroundWorker {
     private func makeMutationResult<Value: Sendable & Equatable>(
         value: Value,
         previousEvaluations: [Int64: [MaintenanceEvaluation]] = [:],
-        currentEvaluations: [Int64: [MaintenanceEvaluation]] = [:]
+        currentEvaluations: [Int64: [MaintenanceEvaluation]] = [:],
+        referenceDate: String = Formatting.todayIsoDateString()
     ) -> WorkerMutationResult<Value> {
         let snapshot = client.bootstrapSnapshot
-        let prepared = Self.preparePresentationState(for: snapshot)
+        let prepared = Self.preparePresentationState(for: snapshot, referenceDate: referenceDate)
         return WorkerMutationResult(
             value: value,
             snapshot: snapshot,
@@ -258,7 +273,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return makeBootstrapPayload(evaluationsByVehicle: evaluations)
+        return makeBootstrapPayload(evaluationsByVehicle: evaluations, referenceDate: referenceDate)
     }
 
     public func selectVehicle(
@@ -274,7 +289,7 @@ public actor OpenDiffBackgroundWorker {
         referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerSnapshotResult {
         try client.selectVehicle(vehicleId, referenceDate: referenceDate)
-        return makeSnapshotResult()
+        return makeSnapshotResult(referenceDate: referenceDate)
     }
 
     public func refreshAll(
@@ -290,7 +305,8 @@ public actor OpenDiffBackgroundWorker {
             : [:]
         return makeSnapshotResult(
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -305,7 +321,7 @@ public actor OpenDiffBackgroundWorker {
         referenceDate: String = Formatting.todayIsoDateString()
     ) throws -> WorkerSnapshotResult {
         try client.refreshSelectedVehicleData(referenceDate: referenceDate)
-        return makeSnapshotResult()
+        return makeSnapshotResult(referenceDate: referenceDate)
     }
 
     public func allVehicleMaintenanceEvaluations(
@@ -340,7 +356,11 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return makeMutationResult(value: created, currentEvaluations: evaluations)
+        return makeMutationResult(
+            value: created,
+            currentEvaluations: evaluations,
+            referenceDate: referenceDate
+        )
     }
 
     public func createVehicleWithOnboardingSetup(
@@ -393,7 +413,11 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: anchorDate)
             : [:]
-        return makeMutationResult(value: created, currentEvaluations: evaluations)
+        return makeMutationResult(
+            value: created,
+            currentEvaluations: evaluations,
+            referenceDate: anchorDate
+        )
     }
 
     public func updateVehicle(
@@ -406,7 +430,11 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return makeMutationResult(value: updated, currentEvaluations: evaluations)
+        return makeMutationResult(
+            value: updated,
+            currentEvaluations: evaluations,
+            referenceDate: referenceDate
+        )
     }
 
     public func deleteVehicle(
@@ -418,7 +446,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return makeSnapshotResult(currentEvaluations: evaluations)
+        return makeSnapshotResult(currentEvaluations: evaluations, referenceDate: referenceDate)
     }
 
     // MARK: - Maintenance Rules
@@ -432,7 +460,11 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return makeMutationResult(value: created, currentEvaluations: evaluations)
+        return makeMutationResult(
+            value: created,
+            currentEvaluations: evaluations,
+            referenceDate: referenceDate
+        )
     }
 
     public func updateMaintenanceRule(
@@ -445,7 +477,11 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return makeMutationResult(value: updated, currentEvaluations: evaluations)
+        return makeMutationResult(
+            value: updated,
+            currentEvaluations: evaluations,
+            referenceDate: referenceDate
+        )
     }
 
     public func completeMaintenanceRule(
@@ -500,7 +536,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: created,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -513,7 +550,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return makeSnapshotResult(currentEvaluations: evaluations)
+        return makeSnapshotResult(currentEvaluations: evaluations, referenceDate: referenceDate)
     }
 
     // MARK: - Fuel Entries
@@ -537,7 +574,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: created,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -559,7 +597,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: updated,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -572,7 +611,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return makeSnapshotResult(currentEvaluations: evaluations)
+        return makeSnapshotResult(currentEvaluations: evaluations, referenceDate: referenceDate)
     }
 
     // MARK: - Service Records
@@ -596,7 +635,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: created,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -618,7 +658,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: updated,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -631,7 +672,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return makeSnapshotResult(currentEvaluations: evaluations)
+        return makeSnapshotResult(currentEvaluations: evaluations, referenceDate: referenceDate)
     }
 
     // MARK: - Odometer Entries
@@ -655,7 +696,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: created,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -677,7 +719,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: updated,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -690,7 +733,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return makeSnapshotResult(currentEvaluations: evaluations)
+        return makeSnapshotResult(currentEvaluations: evaluations, referenceDate: referenceDate)
     }
 
     // MARK: - Modifications & Build Log
@@ -714,7 +757,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: created,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -742,7 +786,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: result,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -764,7 +809,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: updated,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -777,7 +823,7 @@ public actor OpenDiffBackgroundWorker {
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
-        return makeSnapshotResult(currentEvaluations: evaluations)
+        return makeSnapshotResult(currentEvaluations: evaluations, referenceDate: referenceDate)
     }
 
     // MARK: - LubeLogger CSV Import & JSON Restore
@@ -804,7 +850,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: summary,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -830,7 +877,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: summary,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 
@@ -849,7 +897,8 @@ public actor OpenDiffBackgroundWorker {
         return makeMutationResult(
             value: summary,
             previousEvaluations: previousEvaluations,
-            currentEvaluations: currentEvaluations
+            currentEvaluations: currentEvaluations,
+            referenceDate: referenceDate
         )
     }
 

@@ -1,6 +1,5 @@
 import OpenDiffKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 private struct VehicleSheetItem: Identifiable {
     let vehicle: Vehicle
@@ -11,20 +10,14 @@ struct GarageView: View {
     @EnvironmentObject private var store: OpenDiffStore
     @State private var isShowingAddVehicle = false
     @State private var editingVehicle: VehicleSheetItem?
-    @State private var isShowingCsvImporter = false
-    @State private var isShowingJsonImporter = false
-    @State private var isShowingExportSheet = false
-    @State private var isImportingJson = false
-    @State private var jsonImportError: String?
 
     var body: some View {
         NavigationStack {
             List {
                 vehiclesSection
-                importSection
-                exportSection
+                analyticsSection
+                dataManagementSection
                 settingsSection
-                databaseStatusSection
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Garage")
@@ -52,23 +45,6 @@ struct GarageView: View {
             }
             .sheet(item: $editingVehicle) { item in
                 VehicleEditorSheet(vehicle: item.vehicle)
-            }
-            .sheet(isPresented: $isShowingCsvImporter) {
-                if let vehicle = store.selectedVehicle {
-                    CsvImportSheet(vehicle: vehicle)
-                }
-            }
-            .sheet(isPresented: $isShowingExportSheet) {
-                if let vehicle = store.selectedVehicle {
-                    VehicleExportSheet(vehicle: vehicle)
-                }
-            }
-            .fileImporter(
-                isPresented: $isShowingJsonImporter,
-                allowedContentTypes: [.json],
-                allowsMultipleSelection: false
-            ) { result in
-                handleJsonBackupImport(result)
             }
         }
     }
@@ -184,85 +160,59 @@ struct GarageView: View {
     }
 
     @ViewBuilder
-    private var importSection: some View {
-        Section("Import & Restore") {
+    private var analyticsSection: some View {
+        Section("Vehicle Analytics") {
             if let prepared = store.preparedVehicleState {
-                Button {
-                    isShowingCsvImporter = true
+                let analytics = prepared.vehicleAnalytics
+                NavigationLink {
+                    VehicleAnalyticsView()
                 } label: {
-                    Label(
-                        prepared.importCsvTitle,
-                        systemImage: "square.and.arrow.down"
-                    )
-                    .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Total Cost of Ownership")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(analytics.totalSpendText)
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .openDiffNumeric()
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("Per Distance")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(analytics.costPerDistanceText)
+                                    .font(.headline)
+                                    .foregroundStyle(analytics.costPerDistanceText == "—" ? .secondary : .primary)
+                                    .openDiffNumeric()
+                            }
+                        }
+
+                        Text(analytics.categorySplitSummaryText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .openDiffNumeric()
+                    }
+                    .padding(.vertical, 4)
                 }
             } else {
-                Text("Select or add a vehicle to import LubeLogger CSV exports.")
+                Text("Select or add a vehicle to view ownership cost, modification spend, and monthly activity.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-            }
-
-            Button {
-                jsonImportError = nil
-                isShowingJsonImporter = true
-            } label: {
-                Label("Restore OpenDiff Vehicle JSON Backup", systemImage: "arrow.clockwise.icloud")
-            }
-            .disabled(isImportingJson)
-
-            if let summary = store.lastImportSummary,
-               let summaryTitle = store.lastImportSummaryTitle {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(summaryTitle)
-                        .font(.subheadline.weight(.medium))
-                    Text("Imported \(summary.importedCount), skipped \(summary.skippedDuplicates) duplicate(s).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .openDiffNumeric()
-                }
-            }
-
-            if let jsonSummary = store.lastJsonImportSummary {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(jsonSummary.createdVehicle ? "Restored New Vehicle (#\(jsonSummary.vehicleId))" : "Merged JSON into Vehicle #\(jsonSummary.vehicleId)")
-                        .font(.subheadline.weight(.medium))
-                    Text(
-                        "Added \(jsonSummary.importedServiceRecords) service, \(jsonSummary.importedFuelEntries) fuel, \(jsonSummary.importedOdometerEntries) odometer, \(jsonSummary.importedMaintenanceRules) rules, \(jsonSummary.importedModifications) mods (\(jsonSummary.skippedDuplicates) skipped)."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .openDiffNumeric()
-                }
-            }
-
-            if let jsonImportError {
-                Text(jsonImportError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
             }
         }
     }
 
     @ViewBuilder
-    private var exportSection: some View {
-        Section("Build & Service Sheet Export") {
-            if let prepared = store.preparedVehicleState {
-                Button {
-                    isShowingExportSheet = true
-                } label: {
-                    Label(
-                        "Export Data or Build Sheet",
-                        systemImage: "square.and.arrow.up"
-                    )
-                }
-
-                Text(prepared.exportSheetDescription)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Select or add a vehicle to export its build and service history.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+    private var dataManagementSection: some View {
+        Section("Data Management") {
+            NavigationLink {
+                DataManagementView()
+            } label: {
+                Label("Import, Backup & Export", systemImage: "externaldrive.badge.icloud")
             }
         }
     }
@@ -275,331 +225,6 @@ struct GarageView: View {
             } label: {
                 Label("Scanner & App Settings", systemImage: "gearshape")
             }
-        }
-    }
-
-    @ViewBuilder
-    private var databaseStatusSection: some View {
-        Section("Storage & Engine") {
-            LabeledContent("Storage", value: store.storageLocation?.rawValue ?? "Initializing...")
-            if let pragmas = store.pragmaStatus {
-                LabeledContent("Journal Mode", value: pragmas.journalMode.uppercased())
-                LabeledContent("Synchronous", value: pragmas.synchronous == 2 ? "FULL (2)" : "\(pragmas.synchronous)")
-                LabeledContent("Foreign Keys", value: pragmas.foreignKeys ? "ON" : "OFF")
-                LabeledContent("Schema Version") {
-                    Text("v\(pragmas.userVersion)")
-                        .openDiffNumeric()
-                }
-            }
-            if let path = store.databaseURL?.path {
-                Text(path)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-        }
-    }
-
-    private func handleJsonBackupImport(_ result: Result<[URL], Error>) {
-        jsonImportError = nil
-        switch result {
-        case let .success(urls):
-            guard !isImportingJson, let url = urls.first else { return }
-            isImportingJson = true
-            Task { @MainActor in
-                defer { isImportingJson = false }
-                do {
-                    _ = try await store.importVehicleJson(fileURL: url)
-                    OpenDiffHaptics.success()
-                } catch {
-                    jsonImportError = store.describeError(error)
-                    OpenDiffHaptics.error()
-                }
-            }
-        case let .failure(error):
-            jsonImportError = store.describeError(error)
-            OpenDiffHaptics.error()
-        }
-    }
-}
-
-private enum VehicleExportFormat: String, CaseIterable, Identifiable {
-    case pdf = "PDF (.pdf)"
-    case markdown = "Markdown (.md)"
-    case json = "JSON Backup (.json)"
-    case unifiedCsv = "Unified CSV (.csv)"
-    case lubeLogger = "LubeLogger CSVs (5 files)"
-
-    var id: String { rawValue }
-
-    var shortLabel: String {
-        switch self {
-        case .pdf:
-            return "PDF Sheet"
-        case .markdown:
-            return "Markdown Sheet"
-        case .json:
-            return "JSON Backup"
-        case .unifiedCsv:
-            return "Unified CSV"
-        case .lubeLogger:
-            return "LubeLogger CSV Bundle"
-        }
-    }
-
-    var iconName: String {
-        switch self {
-        case .pdf:
-            return "doc.fill"
-        case .markdown:
-            return "doc.richtext"
-        case .json:
-            return "curlybraces"
-        case .unifiedCsv, .lubeLogger:
-            return "tablecells"
-        }
-    }
-}
-
-private struct VehicleExportSheet: View {
-    @EnvironmentObject private var store: OpenDiffStore
-    @Environment(\.dismiss) private var dismiss
-
-    let vehicle: Vehicle
-
-    @State private var selectedFormat: VehicleExportFormat = .pdf
-    @State private var exportedContent: String = ""
-    @State private var exportedByteCount: Int = 0
-    @State private var exportedFileURLs: [URL] = []
-    @State private var isExporting: Bool = false
-    @State private var inlineError: String?
-
-    private var fileSlug: String {
-        let base = Formatting.vehicleTitle(vehicle)
-            .lowercased()
-            .map { ch -> Character in
-                if ch.isLetter || ch.isNumber {
-                    return ch
-                }
-                return "-"
-            }
-        let collapsed = String(base)
-            .split(separator: "-")
-            .joined(separator: "-")
-        return collapsed.isEmpty ? "vehicle-\(vehicle.id)" : collapsed
-    }
-
-    private func filename(for format: VehicleExportFormat) -> String {
-        switch format {
-        case .pdf:
-            return "\(fileSlug)-build-service-sheet.pdf"
-        case .markdown:
-            return "\(fileSlug)-build-service-sheet.md"
-        case .json:
-            return "\(fileSlug)-backup.json"
-        case .unifiedCsv:
-            return "\(fileSlug)-unified-log.csv"
-        case .lubeLogger:
-            return "\(fileSlug)-lubelogger-csvs"
-        }
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Vehicle") {
-                    Text(Formatting.vehicleTitle(vehicle))
-                        .font(.headline)
-                }
-
-                Section("Export Format") {
-                    Picker("Format", selection: $selectedFormat) {
-                        ForEach(VehicleExportFormat.allCases) { format in
-                            Text(format.rawValue).tag(format)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                }
-
-                if isExporting {
-                    Section("Generating Export") {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Preparing \(selectedFormat.shortLabel)…")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } else if let inlineError {
-                    Section("Export Error") {
-                        Text(inlineError)
-                            .foregroundStyle(.red)
-                            .font(.subheadline)
-                    }
-                } else if !exportedFileURLs.isEmpty {
-                    let singleFilename = filename(for: selectedFormat)
-                    Section("Share or Save Files") {
-                        if exportedFileURLs.count == 1, let singleURL = exportedFileURLs.first {
-                            ShareLink(
-                                item: singleURL,
-                                preview: SharePreview(
-                                    singleFilename,
-                                    image: Image(systemName: selectedFormat.iconName)
-                                )
-                            ) {
-                                Label(
-                                    "Share \(selectedFormat.shortLabel)",
-                                    systemImage: "square.and.arrow.up"
-                                )
-                            }
-                            LabeledContent("Filename", value: singleFilename)
-                        } else {
-                            ShareLink(items: exportedFileURLs) {
-                                Label(
-                                    "Share \(selectedFormat.shortLabel)",
-                                    systemImage: "square.and.arrow.up"
-                                )
-                            }
-                            LabeledContent(
-                                "Files",
-                                value: exportedFileURLs.map(\.lastPathComponent).joined(separator: ", ")
-                            )
-                        }
-                    }
-
-                    Section("Preview") {
-                        if selectedFormat == .pdf {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Label("Ready to Share PDF Build & Service Sheet", systemImage: "doc.fill")
-                                    .font(.subheadline.weight(.semibold))
-                                LabeledContent("Latest Odometer") {
-                                    Text(store.currentOdometer.map(Formatting.odometer) ?? "Not recorded")
-                                        .openDiffNumeric()
-                                }
-                                LabeledContent("Records Included") {
-                                    Text("\(store.serviceRecords.count) service, \(store.modifications.count) mods, \(store.maintenanceEvaluations.count) rules")
-                                        .openDiffNumeric()
-                                }
-                                LabeledContent("Total Build Spend") {
-                                    Text(Formatting.cents(store.buildCostSummary?.totalCostCents ?? 0))
-                                        .openDiffNumeric()
-                                }
-                                LabeledContent("Document Size") {
-                                    Text("\(exportedByteCount) bytes")
-                                        .openDiffNumeric()
-                                }
-                            }
-                            .font(.caption)
-                        } else {
-                            DisclosureGroup("Inspect Generated \(selectedFormat.shortLabel)") {
-                                Text(exportedContent)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Export Data")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .task(id: selectedFormat) {
-                await regenerateExport()
-            }
-        }
-    }
-
-    private func regenerateExport() async {
-        let format = selectedFormat
-        let targetFilename = filename(for: format)
-        inlineError = nil
-        exportedContent = ""
-        exportedByteCount = 0
-        exportedFileURLs = []
-        isExporting = true
-        defer { isExporting = false }
-
-        do {
-            let tempRoot = FileManager.default.temporaryDirectory
-            switch format {
-            case .pdf:
-                let data = try await store.exportVehiclePdf(vehicleId: vehicle.id)
-                guard !Task.isCancelled else { return }
-                let fileURL = tempRoot.appendingPathComponent(targetFilename)
-                try data.write(to: fileURL, options: .atomic)
-                exportedContent = ""
-                exportedByteCount = data.count
-                exportedFileURLs = [fileURL]
-            case .markdown:
-                let content = try await store.exportVehicleMarkdown(vehicleId: vehicle.id)
-                guard !Task.isCancelled else { return }
-                let fileURL = tempRoot.appendingPathComponent(targetFilename)
-                let data = Data(content.utf8)
-                try data.write(to: fileURL, options: .atomic)
-                exportedContent = content
-                exportedByteCount = data.count
-                exportedFileURLs = [fileURL]
-            case .json:
-                let content = try await store.exportVehicleJson(vehicleId: vehicle.id)
-                guard !Task.isCancelled else { return }
-                let fileURL = tempRoot.appendingPathComponent(targetFilename)
-                let data = Data(content.utf8)
-                try data.write(to: fileURL, options: .atomic)
-                exportedContent = content
-                exportedByteCount = data.count
-                exportedFileURLs = [fileURL]
-            case .unifiedCsv:
-                let content = try await store.exportVehicleUnifiedCsv(vehicleId: vehicle.id)
-                guard !Task.isCancelled else { return }
-                let fileURL = tempRoot.appendingPathComponent(targetFilename)
-                let data = Data(content.utf8)
-                try data.write(to: fileURL, options: .atomic)
-                exportedContent = content
-                exportedByteCount = data.count
-                exportedFileURLs = [fileURL]
-            case .lubeLogger:
-                let bundle = try await store.exportLubeLoggerCsvs(vehicleId: vehicle.id)
-                guard !Task.isCancelled else { return }
-                let bundleDir = tempRoot.appendingPathComponent(targetFilename, isDirectory: true)
-                try FileManager.default.createDirectory(
-                    at: bundleDir,
-                    withIntermediateDirectories: true
-                )
-                let namedFiles: [(String, String)] = [
-                    ("fuel.csv", bundle.fuelCsv),
-                    ("service.csv", bundle.serviceCsv),
-                    ("repairs.csv", bundle.repairsCsv),
-                    ("upgrades.csv", bundle.upgradesCsv),
-                    ("odometer.csv", bundle.odometerCsv)
-                ]
-                var urls: [URL] = []
-                var previewSections: [String] = []
-                var totalBytes = 0
-                for (name, csv) in namedFiles {
-                    let url = bundleDir.appendingPathComponent(name)
-                    let data = Data(csv.utf8)
-                    try data.write(to: url, options: .atomic)
-                    urls.append(url)
-                    totalBytes += data.count
-                    previewSections.append("=== \(name) ===\n\(csv)")
-                }
-                exportedContent = previewSections.joined(separator: "\n")
-                exportedByteCount = totalBytes
-                exportedFileURLs = urls
-            }
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            exportedContent = ""
-            exportedByteCount = 0
-            exportedFileURLs = []
-            inlineError = store.describeError(error)
         }
     }
 }

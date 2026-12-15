@@ -324,6 +324,72 @@ public enum Formatting {
         return "\(zeroPad(year, width: 4))-\(zeroPad(month, width: 2))-\(zeroPad(day, width: 2))"
     }
 
+    private static let shortMonthNames = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+
+    /// Formats `"YYYY-MM-DD"` as a compact chart label like `"May 14"` without allocating `DateFormatter`.
+    public static func shortDateLabel(fromIsoDate raw: String) -> String {
+        let bytes = Array(raw.utf8)
+        guard bytes.count >= 10, bytes[4] == 45, bytes[7] == 45,
+              let month = parseTwoAsciiDigits(bytes[5], bytes[6]),
+              let day = parseTwoAsciiDigits(bytes[8], bytes[9]),
+              (1...12).contains(month),
+              (1...31).contains(day) else {
+            return raw
+        }
+        return "\(shortMonthNames[month - 1]) \(day)"
+    }
+
+    /// Formats `"YYYY-MM"` as a compact chart label like `"May '26"` without allocating `DateFormatter`.
+    public static func shortMonthLabel(fromMonthKey key: String) -> String {
+        let bytes = Array(key.utf8)
+        guard bytes.count >= 7, bytes[4] == 45,
+              let yearLow = parseTwoAsciiDigits(bytes[2], bytes[3]),
+              let month = parseTwoAsciiDigits(bytes[5], bytes[6]),
+              (1...12).contains(month) else {
+            return key
+        }
+        return "\(shortMonthNames[month - 1]) '\(zeroPad(yearLow, width: 2))"
+    }
+
+    /// Returns a `Date` anchored to the 1st day of `"YYYY-MM"` at local noon using the cached Gregorian calendar.
+    public static func monthDate(fromMonthKey key: String, calendar: Calendar = .current) -> Date? {
+        date(fromIsoDate: "\(key)-01", calendar: calendar)
+    }
+
+    /// Shifts a validated ISO-8601 `YYYY-MM-DD` string by `months` calendar months.
+    public static func isoDateByAddingMonths(
+        _ months: Int,
+        fromIsoDate raw: String,
+        calendar: Calendar = .current
+    ) -> String? {
+        guard let baseDate = date(fromIsoDate: raw, calendar: calendar) else {
+            return nil
+        }
+        let gregorian = gregorianCalendar(for: calendar)
+        guard let shifted = gregorian.date(byAdding: .month, value: months, to: baseDate) else {
+            return nil
+        }
+        return isoDate(from: shifted, calendar: gregorian)
+    }
+
+    /// Formats a `0...100` percentage with one decimal digit using pure integer rounding (e.g., `"42.5%"`).
+    public static func sharePercentDisplay(_ percent: Double) -> String {
+        let tenths = max(0, Int((percent * 10.0).rounded()))
+        let whole = tenths / 10
+        let frac = tenths % 10
+        return "\(whole).\(frac)%"
+    }
+
+    private static func parseTwoAsciiDigits(_ high: UInt8, _ low: UInt8) -> Int? {
+        guard high >= 48, high <= 57, low >= 48, low <= 57 else {
+            return nil
+        }
+        return Int(high - 48) * 10 + Int(low - 48)
+    }
+
     private static func zeroPad(_ value: Int, width: Int) -> String {
         let raw = String(value)
         if raw.count >= width {

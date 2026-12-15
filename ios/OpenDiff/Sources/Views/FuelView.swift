@@ -40,8 +40,15 @@ struct FuelView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     VehiclePickerMenu()
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     if store.selectedVehicle != nil {
+                        NavigationLink {
+                            FuelAnalyticsView()
+                        } label: {
+                            Image(systemName: "chart.xyaxis.line")
+                        }
+                        .accessibilityLabel("Fuel Analytics")
+
                         Button {
                             isShowingAddFuel = true
                         } label: {

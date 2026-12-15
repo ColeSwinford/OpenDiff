@@ -169,16 +169,18 @@ public struct PreparedFuelRow: Equatable, Sendable, Identifiable {
     public let missedFillUp: Bool
     public let notes: String?
 
-    public init(entry: FuelEntry) {
+    public init(entry: FuelEntry, precomputedUnitPriceMilliunits: Int64? = nil) {
+        let unitPriceMilliunits = precomputedUnitPriceMilliunits
+            ?? Formatting.effectiveUnitPriceMilliunits(
+                totalCostCents: entry.costCents,
+                volumeMilliunits: entry.fuelMilliunits
+            )
         self.id = entry.id
         self.dateText = entry.date
         self.costText = Formatting.cents(entry.costCents)
         self.odometerText = entry.odometer.map(Formatting.odometer)
         self.volumeText = "\(Formatting.milliunits(entry.fuelMilliunits)) gal"
-        self.unitPriceText = Formatting.effectiveUnitPriceDisplay(
-            totalCostCents: entry.costCents,
-            volumeMilliunits: entry.fuelMilliunits
-        )
+        self.unitPriceText = unitPriceMilliunits.map { "$\(Formatting.milliunits($0)) /gal" }
         self.isPartial = !entry.isFullTank
         self.missedFillUp = entry.missedFillUp
         self.notes = entry.notes.flatMap { $0.isEmpty ? nil : $0 }
@@ -294,6 +296,316 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
     }
 }
 
+public enum AnalyticsTimeRange: String, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case threeMonths = "3M"
+    case sixMonths = "6M"
+    case oneYear = "1Y"
+    case all = "All"
+
+    public var id: String { rawValue }
+}
+
+public struct PreparedFuelEconomyPoint: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let isoDate: String
+    public let date: Date
+    public let shortDateLabel: String
+    public let economy: Double
+    public let economyText: String
+    public let fuelVolume: Double
+    public let volumeText: String
+    public let distance: Int64
+    public let distanceText: String
+
+    public init(
+        id: String,
+        isoDate: String,
+        date: Date,
+        shortDateLabel: String,
+        economy: Double,
+        economyText: String,
+        fuelVolume: Double,
+        volumeText: String,
+        distance: Int64,
+        distanceText: String
+    ) {
+        self.id = id
+        self.isoDate = isoDate
+        self.date = date
+        self.shortDateLabel = shortDateLabel
+        self.economy = economy
+        self.economyText = economyText
+        self.fuelVolume = fuelVolume
+        self.volumeText = volumeText
+        self.distance = distance
+        self.distanceText = distanceText
+    }
+}
+
+public struct PreparedFuelPricePoint: Equatable, Sendable, Identifiable {
+    public let id: Int64
+    public let isoDate: String
+    public let date: Date
+    public let shortDateLabel: String
+    public let unitPrice: Double
+    public let priceText: String
+
+    public init(
+        id: Int64,
+        isoDate: String,
+        date: Date,
+        shortDateLabel: String,
+        unitPrice: Double,
+        priceText: String
+    ) {
+        self.id = id
+        self.isoDate = isoDate
+        self.date = date
+        self.shortDateLabel = shortDateLabel
+        self.unitPrice = unitPrice
+        self.priceText = priceText
+    }
+}
+
+public struct PreparedMonthlyFuelSpend: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let monthKey: String
+    public let shortMonthLabel: String
+    public let monthDate: Date
+    public let totalSpendCents: Int64
+    public let totalSpendDollars: Double
+    public let totalSpendText: String
+    public let fillCount: Int
+
+    public init(
+        monthKey: String,
+        shortMonthLabel: String,
+        monthDate: Date,
+        totalSpendCents: Int64,
+        totalSpendDollars: Double,
+        totalSpendText: String,
+        fillCount: Int
+    ) {
+        self.id = monthKey
+        self.monthKey = monthKey
+        self.shortMonthLabel = shortMonthLabel
+        self.monthDate = monthDate
+        self.totalSpendCents = totalSpendCents
+        self.totalSpendDollars = totalSpendDollars
+        self.totalSpendText = totalSpendText
+        self.fillCount = fillCount
+    }
+}
+
+public struct PreparedFuelRangeSlice: Equatable, Sendable {
+    public let range: AnalyticsTimeRange
+    public let points: [PreparedFuelEconomyPoint]
+    public let averageEconomy: Double?
+    public let averageEconomyText: String
+    public let unitPricePoints: [PreparedFuelPricePoint]
+    public let averageUnitPrice: Double?
+    public let averageUnitPriceText: String
+    public let monthlySpend: [PreparedMonthlyFuelSpend]
+    public let totalSpendText: String
+
+    public var hasEnoughEconomyData: Bool {
+        points.count >= 2
+    }
+
+    public init(
+        range: AnalyticsTimeRange,
+        points: [PreparedFuelEconomyPoint],
+        averageEconomy: Double?,
+        averageEconomyText: String,
+        unitPricePoints: [PreparedFuelPricePoint],
+        averageUnitPrice: Double?,
+        averageUnitPriceText: String,
+        monthlySpend: [PreparedMonthlyFuelSpend],
+        totalSpendText: String
+    ) {
+        self.range = range
+        self.points = points
+        self.averageEconomy = averageEconomy
+        self.averageEconomyText = averageEconomyText
+        self.unitPricePoints = unitPricePoints
+        self.averageUnitPrice = averageUnitPrice
+        self.averageUnitPriceText = averageUnitPriceText
+        self.monthlySpend = monthlySpend
+        self.totalSpendText = totalSpendText
+    }
+
+    public static func empty(for range: AnalyticsTimeRange) -> PreparedFuelRangeSlice {
+        PreparedFuelRangeSlice(
+            range: range,
+            points: [],
+            averageEconomy: nil,
+            averageEconomyText: "--",
+            unitPricePoints: [],
+            averageUnitPrice: nil,
+            averageUnitPriceText: "--",
+            monthlySpend: [],
+            totalSpendText: "$0.00"
+        )
+    }
+}
+
+public struct PreparedFuelAnalytics: Equatable, Sendable {
+    public let slicesByRange: [AnalyticsTimeRange: PreparedFuelRangeSlice]
+    public let unitPricePoints: [PreparedFuelPricePoint]
+    public let averageUnitPrice: Double?
+    public let averageUnitPriceText: String
+    public let monthlySpend: [PreparedMonthlyFuelSpend]
+    public let totalSpendText: String
+    public let hasAnyFuelEntries: Bool
+
+    public func slice(for range: AnalyticsTimeRange) -> PreparedFuelRangeSlice {
+        slicesByRange[range] ?? .empty(for: range)
+    }
+
+    public init(
+        slicesByRange: [AnalyticsTimeRange: PreparedFuelRangeSlice],
+        unitPricePoints: [PreparedFuelPricePoint],
+        averageUnitPrice: Double?,
+        averageUnitPriceText: String,
+        monthlySpend: [PreparedMonthlyFuelSpend],
+        totalSpendText: String,
+        hasAnyFuelEntries: Bool
+    ) {
+        self.slicesByRange = slicesByRange
+        self.unitPricePoints = unitPricePoints
+        self.averageUnitPrice = averageUnitPrice
+        self.averageUnitPriceText = averageUnitPriceText
+        self.monthlySpend = monthlySpend
+        self.totalSpendText = totalSpendText
+        self.hasAnyFuelEntries = hasAnyFuelEntries
+    }
+}
+
+public enum OwnershipCostCategory: String, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case fuel = "Fuel"
+    case service = "Service & Maintenance"
+    case modifications = "Modifications"
+
+    public var id: String { rawValue }
+}
+
+public struct PreparedOwnershipCostSlice: Equatable, Sendable, Identifiable {
+    public var id: String { category.rawValue }
+    public let category: OwnershipCostCategory
+    public let totalCents: Int64
+    public let dollars: Double
+    public let formattedAmount: String
+    public let sharePercent: Double
+    public let formattedShare: String
+
+    public init(
+        category: OwnershipCostCategory,
+        totalCents: Int64,
+        dollars: Double,
+        formattedAmount: String,
+        sharePercent: Double,
+        formattedShare: String
+    ) {
+        self.category = category
+        self.totalCents = totalCents
+        self.dollars = dollars
+        self.formattedAmount = formattedAmount
+        self.sharePercent = sharePercent
+        self.formattedShare = formattedShare
+    }
+}
+
+public struct PreparedModCategorySpend: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let category: String
+    public let totalCents: Int64
+    public let dollars: Double
+    public let formattedAmount: String
+    public let modCount: UInt32
+    public let partCountText: String
+
+    public init(from row: PreparedBuildCategoryRow, totalCents: Int64) {
+        self.id = row.id
+        self.category = row.category
+        self.totalCents = totalCents
+        self.dollars = Double(totalCents) / 100.0
+        self.formattedAmount = row.totalCostText
+        self.modCount = row.modCount
+        self.partCountText = row.partCountText
+    }
+}
+
+public struct PreparedMonthlyVehicleActivity: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let monthKey: String
+    public let shortMonthLabel: String
+    public let monthDate: Date
+    public let distanceDriven: Int64
+    public let distanceMiles: Double
+    public let formattedDistance: String
+    public let totalSpendCents: Int64
+    public let totalSpendDollars: Double
+    public let formattedSpend: String
+
+    public init(
+        monthKey: String,
+        shortMonthLabel: String,
+        monthDate: Date,
+        distanceDriven: Int64,
+        distanceMiles: Double,
+        formattedDistance: String,
+        totalSpendCents: Int64,
+        totalSpendDollars: Double,
+        formattedSpend: String
+    ) {
+        self.id = monthKey
+        self.monthKey = monthKey
+        self.shortMonthLabel = shortMonthLabel
+        self.monthDate = monthDate
+        self.distanceDriven = distanceDriven
+        self.distanceMiles = distanceMiles
+        self.formattedDistance = formattedDistance
+        self.totalSpendCents = totalSpendCents
+        self.totalSpendDollars = totalSpendDollars
+        self.formattedSpend = formattedSpend
+    }
+}
+
+public struct PreparedVehicleAnalytics: Equatable, Sendable {
+    public let totalSpendCents: Int64
+    public let totalSpendText: String
+    public let trackedDistance: Int64
+    public let costPerDistanceText: String
+    public let categorySplitSummaryText: String
+    public let ownershipSlices: [PreparedOwnershipCostSlice]
+    public let modCategorySpend: [PreparedModCategorySpend]
+    public let monthlyActivity: [PreparedMonthlyVehicleActivity]
+
+    public var hasSpendData: Bool {
+        totalSpendCents > 0
+    }
+
+    public init(
+        totalSpendCents: Int64,
+        totalSpendText: String,
+        trackedDistance: Int64,
+        costPerDistanceText: String,
+        categorySplitSummaryText: String,
+        ownershipSlices: [PreparedOwnershipCostSlice],
+        modCategorySpend: [PreparedModCategorySpend],
+        monthlyActivity: [PreparedMonthlyVehicleActivity]
+    ) {
+        self.totalSpendCents = totalSpendCents
+        self.totalSpendText = totalSpendText
+        self.trackedDistance = trackedDistance
+        self.costPerDistanceText = costPerDistanceText
+        self.categorySplitSummaryText = categorySplitSummaryText
+        self.ownershipSlices = ownershipSlices
+        self.modCategorySpend = modCategorySpend
+        self.monthlyActivity = monthlyActivity
+    }
+}
+
 public struct PreparedVehicleState: Equatable, Sendable {
     public let vehicleId: Int64
     public let vehicleTitle: String
@@ -329,6 +641,10 @@ public struct PreparedVehicleState: Equatable, Sendable {
     public let modRows: [PreparedModRow]
     public let modRowsByCategory: [String: [PreparedModRow]]
 
+    // Precomputed Chart & Cost Analytics
+    public let fuelAnalytics: PreparedFuelAnalytics
+    public let vehicleAnalytics: PreparedVehicleAnalytics
+
     // O(1) lookup tables by ID for opening editor/completion sheets without linear scans
     public let evaluationsByRuleId: [Int64: MaintenanceEvaluation]
     public let serviceRecordsById: [Int64: ServiceRecord]
@@ -336,7 +652,10 @@ public struct PreparedVehicleState: Equatable, Sendable {
     public let fuelEntriesById: [Int64: FuelEntry]
     public let modificationsById: [Int64: Modification]
 
-    public init(snapshot: VehicleDashboardSnapshot) {
+    public init(
+        snapshot: VehicleDashboardSnapshot,
+        referenceDate: String = Formatting.todayIsoDateString()
+    ) {
         let title = Formatting.vehicleTitle(snapshot.vehicle)
         let odomText = snapshot.currentOdometer.map(Formatting.odometer)
         self.vehicleId = snapshot.vehicle.id
@@ -449,9 +768,23 @@ public struct PreparedVehicleState: Equatable, Sendable {
         fuelMap.reserveCapacity(sortedFuel.count)
         var preparedFuel: [PreparedFuelRow] = []
         preparedFuel.reserveCapacity(sortedFuel.count)
+        var fuelUnitPricesById: [Int64: Int64] = [:]
+        fuelUnitPricesById.reserveCapacity(sortedFuel.count)
         for entry in sortedFuel {
             fuelMap[entry.id] = entry
-            preparedFuel.append(PreparedFuelRow(entry: entry))
+            let unitPriceMilli = Formatting.effectiveUnitPriceMilliunits(
+                totalCostCents: entry.costCents,
+                volumeMilliunits: entry.fuelMilliunits
+            )
+            if let unitPriceMilli, unitPriceMilli > 0 {
+                fuelUnitPricesById[entry.id] = unitPriceMilli
+            }
+            preparedFuel.append(
+                PreparedFuelRow(
+                    entry: entry,
+                    precomputedUnitPriceMilliunits: unitPriceMilli
+                )
+            )
         }
         self.fuelEntriesById = fuelMap
         self.fuelRows = preparedFuel
@@ -460,7 +793,8 @@ public struct PreparedVehicleState: Equatable, Sendable {
         let summary = snapshot.buildCostSummary
         self.buildModCountText = "\(summary.modCount)"
         self.totalBuildCostText = Formatting.cents(summary.totalCostCents)
-        self.buildCategoryRows = summary.byCategory.map(PreparedBuildCategoryRow.init(categoryCost:))
+        let builtCategoryRows = summary.byCategory.map(PreparedBuildCategoryRow.init(categoryCost:))
+        self.buildCategoryRows = builtCategoryRows
 
         let sortedMods = snapshot.modifications.sorted {
             ($0.installDate, $0.id) > ($1.installDate, $1.id)
@@ -481,6 +815,352 @@ public struct PreparedVehicleState: Equatable, Sendable {
         self.modificationsById = modsMap
         self.modRows = preparedMods
         self.modRowsByCategory = groupedMods
+
+        let fuelEntriesChronological = Array(sortedFuel.reversed())
+        self.fuelAnalytics = Self.buildFuelAnalytics(
+            stats: stats,
+            fuelEntriesChronological: fuelEntriesChronological,
+            unitPricesByEntryId: fuelUnitPricesById,
+            referenceDate: referenceDate
+        )
+        self.vehicleAnalytics = Self.buildVehicleAnalytics(
+            fuelEntries: fuelEntriesChronological,
+            serviceRecords: Array(sortedServices.reversed()),
+            odometerEntries: Array(sortedOdometers.reversed()),
+            modifications: Array(sortedMods.reversed()),
+            fuelStats: stats,
+            buildSummary: summary,
+            buildCategoryRows: builtCategoryRows
+        )
+    }
+
+    private static func buildFuelAnalytics(
+        stats: FuelEconomyStats,
+        fuelEntriesChronological: [FuelEntry],
+        unitPricesByEntryId: [Int64: Int64],
+        referenceDate: String
+    ) -> PreparedFuelAnalytics {
+        let validSegments = stats.segments
+            .filter { $0.economyHundredths != nil }
+            .sorted { ($0.endDate, $0.endOdometer) < ($1.endDate, $1.endOdometer) }
+
+        let anchorDate = Formatting.parseIsoDate(referenceDate) ?? Formatting.todayIsoDateString()
+        let cutoffByRange: [AnalyticsTimeRange: String?] = [
+            .threeMonths: Formatting.isoDateByAddingMonths(-3, fromIsoDate: anchorDate),
+            .sixMonths: Formatting.isoDateByAddingMonths(-6, fromIsoDate: anchorDate),
+            .oneYear: Formatting.isoDateByAddingMonths(-12, fromIsoDate: anchorDate),
+            .all: nil,
+        ]
+
+        var slices: [AnalyticsTimeRange: PreparedFuelRangeSlice] = [:]
+        for range in AnalyticsTimeRange.allCases {
+            let cutoff = cutoffByRange[range] ?? nil
+            let rangedSegments = cutoff.map { minDate in
+                validSegments.filter { $0.endDate >= minDate }
+            } ?? validSegments
+
+            var rangeDistance: Int64 = 0
+            var rangeFuelMilliunits: Int64 = 0
+            var economyPoints: [PreparedFuelEconomyPoint] = []
+            economyPoints.reserveCapacity(rangedSegments.count)
+
+            for (idx, segment) in rangedSegments.enumerated() {
+                guard let economyHundredths = segment.economyHundredths,
+                      let parsedDate = Formatting.date(fromIsoDate: segment.endDate) else {
+                    continue
+                }
+                rangeDistance += segment.distance
+                rangeFuelMilliunits += segment.fuelMilliunits
+                let mpg = Double(economyHundredths) / 100.0
+                economyPoints.append(
+                    PreparedFuelEconomyPoint(
+                        id: "\(range.rawValue)-\(idx)-\(segment.endDate)",
+                        isoDate: segment.endDate,
+                        date: parsedDate,
+                        shortDateLabel: Formatting.shortDateLabel(fromIsoDate: segment.endDate),
+                        economy: mpg,
+                        economyText: "\(Formatting.economyHundredths(economyHundredths)) MPG",
+                        fuelVolume: Double(segment.fuelMilliunits) / 1_000.0,
+                        volumeText: "\(Formatting.milliunits(segment.fuelMilliunits)) gal",
+                        distance: segment.distance,
+                        distanceText: Formatting.odometer(segment.distance)
+                    )
+                )
+            }
+
+            let avgEconomyDouble: Double?
+            let avgEconomyText: String
+            if rangeFuelMilliunits > 0 && rangeDistance > 0 {
+                // Weighted MPG across full-tank segments in hundredths (integer-safe half-up).
+                let hundredths = (rangeDistance * 100_000 + rangeFuelMilliunits / 2) / rangeFuelMilliunits
+                avgEconomyDouble = Double(hundredths) / 100.0
+                avgEconomyText = "\(Formatting.economyHundredths(hundredths)) MPG"
+            } else if let first = economyPoints.first, economyPoints.count == 1 {
+                avgEconomyDouble = first.economy
+                avgEconomyText = first.economyText
+            } else {
+                avgEconomyDouble = nil
+                avgEconomyText = "--"
+            }
+
+            let rangedEntries = cutoff.map { minDate in
+                fuelEntriesChronological.filter { $0.date >= minDate }
+            } ?? fuelEntriesChronological
+
+            var pricePoints: [PreparedFuelPricePoint] = []
+            pricePoints.reserveCapacity(rangedEntries.count)
+            var pricedCostCents: Int64 = 0
+            var pricedFuelMilli: Int64 = 0
+            var totalSpendCents: Int64 = 0
+
+            var monthlyCostByKey: [String: (cents: Int64, fills: Int)] = [:]
+
+            for entry in rangedEntries {
+                totalSpendCents += entry.costCents
+                let monthKey = String(entry.date.prefix(7))
+                if monthKey.count == 7 {
+                    var bucket = monthlyCostByKey[monthKey] ?? (0, 0)
+                    bucket.cents += entry.costCents
+                    bucket.fills += 1
+                    monthlyCostByKey[monthKey] = bucket
+                }
+
+                if let unitPriceMilli = unitPricesByEntryId[entry.id],
+                   unitPriceMilli > 0,
+                   let parsedDate = Formatting.date(fromIsoDate: entry.date) {
+                    pricedCostCents += entry.costCents
+                    pricedFuelMilli += entry.fuelMilliunits
+                    pricePoints.append(
+                        PreparedFuelPricePoint(
+                            id: entry.id,
+                            isoDate: entry.date,
+                            date: parsedDate,
+                            shortDateLabel: Formatting.shortDateLabel(fromIsoDate: entry.date),
+                            unitPrice: Double(unitPriceMilli) / 1_000.0,
+                            priceText: "$\(Formatting.milliunits(unitPriceMilli)) /gal"
+                        )
+                    )
+                }
+            }
+
+            let avgPriceDouble: Double?
+            let avgPriceText: String
+            if let weightedPriceMilli = Formatting.effectiveUnitPriceMilliunits(
+                totalCostCents: pricedCostCents,
+                volumeMilliunits: pricedFuelMilli
+            ), weightedPriceMilli > 0 {
+                avgPriceDouble = Double(weightedPriceMilli) / 1_000.0
+                avgPriceText = "$\(Formatting.milliunits(weightedPriceMilli)) /gal"
+            } else {
+                avgPriceDouble = nil
+                avgPriceText = "--"
+            }
+
+            let monthlySpend: [PreparedMonthlyFuelSpend] = monthlyCostByKey.keys.sorted().compactMap { key in
+                guard let bucket = monthlyCostByKey[key],
+                      let monthDate = Formatting.monthDate(fromMonthKey: key) else {
+                    return nil
+                }
+                return PreparedMonthlyFuelSpend(
+                    monthKey: key,
+                    shortMonthLabel: Formatting.shortMonthLabel(fromMonthKey: key),
+                    monthDate: monthDate,
+                    totalSpendCents: bucket.cents,
+                    totalSpendDollars: Double(bucket.cents) / 100.0,
+                    totalSpendText: Formatting.cents(bucket.cents),
+                    fillCount: bucket.fills
+                )
+            }
+
+            slices[range] = PreparedFuelRangeSlice(
+                range: range,
+                points: economyPoints,
+                averageEconomy: avgEconomyDouble,
+                averageEconomyText: avgEconomyText,
+                unitPricePoints: pricePoints,
+                averageUnitPrice: avgPriceDouble,
+                averageUnitPriceText: avgPriceText,
+                monthlySpend: monthlySpend,
+                totalSpendText: Formatting.cents(totalSpendCents)
+            )
+        }
+
+        let allSlice = slices[.all] ?? .empty(for: .all)
+        return PreparedFuelAnalytics(
+            slicesByRange: slices,
+            unitPricePoints: allSlice.unitPricePoints,
+            averageUnitPrice: allSlice.averageUnitPrice,
+            averageUnitPriceText: allSlice.averageUnitPriceText,
+            monthlySpend: allSlice.monthlySpend,
+            totalSpendText: allSlice.totalSpendText,
+            hasAnyFuelEntries: !fuelEntriesChronological.isEmpty
+        )
+    }
+
+    private static func buildVehicleAnalytics(
+        fuelEntries: [FuelEntry],
+        serviceRecords: [ServiceRecord],
+        odometerEntries: [OdometerEntry],
+        modifications: [Modification],
+        fuelStats: FuelEconomyStats,
+        buildSummary: BuildCostSummary,
+        buildCategoryRows: [PreparedBuildCategoryRow]
+    ) -> PreparedVehicleAnalytics {
+        let fuelSpendCents = fuelStats.totalCostCents
+        var serviceSpendCents: Int64 = 0
+        for record in serviceRecords {
+            serviceSpendCents += record.costCents
+        }
+        let modSpendCents = buildSummary.totalCostCents
+        let totalSpendCents = fuelSpendCents + serviceSpendCents + modSpendCents
+
+        let shareDenom = Double(totalSpendCents)
+        let sliceInputs: [(OwnershipCostCategory, Int64)] = [
+            (.fuel, fuelSpendCents),
+            (.service, serviceSpendCents),
+            (.modifications, modSpendCents),
+        ]
+        let ownershipSlices: [PreparedOwnershipCostSlice] = sliceInputs.map { category, cents in
+            let share = totalSpendCents > 0 ? (Double(cents) / shareDenom) * 100.0 : 0.0
+            return PreparedOwnershipCostSlice(
+                category: category,
+                totalCents: cents,
+                dollars: Double(cents) / 100.0,
+                formattedAmount: Formatting.cents(cents),
+                sharePercent: share,
+                formattedShare: Formatting.sharePercentDisplay(share)
+            )
+        }
+
+        // Collect all (date, odometer) readings chronologically to compute vehicle span & monthly distance.
+        var readings: [(date: String, odometer: Int64)] = []
+        readings.reserveCapacity(
+            odometerEntries.count + serviceRecords.count + fuelEntries.count + modifications.count
+        )
+        var monthlySpendByKey: [String: Int64] = [:]
+
+        for entry in fuelEntries {
+            let key = String(entry.date.prefix(7))
+            if key.count == 7 {
+                monthlySpendByKey[key, default: 0] += entry.costCents
+            }
+            if let odometer = entry.odometer {
+                readings.append((entry.date, odometer))
+            }
+        }
+        for record in serviceRecords {
+            let key = String(record.date.prefix(7))
+            if key.count == 7 {
+                monthlySpendByKey[key, default: 0] += record.costCents
+            }
+            readings.append((record.date, record.odometer))
+        }
+        for entry in odometerEntries {
+            readings.append((entry.date, entry.odometer))
+        }
+        for mod in modifications {
+            let key = String(mod.installDate.prefix(7))
+            if key.count == 7 {
+                monthlySpendByKey[key, default: 0] += mod.costCents
+            }
+            if let odometer = mod.installOdometer {
+                readings.append((mod.installDate, odometer))
+            }
+        }
+
+        readings.sort { ($0.date, $0.odometer) < ($1.date, $1.odometer) }
+
+        var monthlyDistanceByKey: [String: Int64] = [:]
+        var minOdometer: Int64?
+        var maxOdometer: Int64?
+        var previousOdometer: Int64?
+        for reading in readings {
+            minOdometer = minOdometer.map { min($0, reading.odometer) } ?? reading.odometer
+            maxOdometer = maxOdometer.map { max($0, reading.odometer) } ?? reading.odometer
+            if let prev = previousOdometer, reading.odometer > prev {
+                let delta = reading.odometer - prev
+                let key = String(reading.date.prefix(7))
+                if key.count == 7 {
+                    monthlyDistanceByKey[key, default: 0] += delta
+                }
+            }
+            if let prev = previousOdometer {
+                previousOdometer = max(prev, reading.odometer)
+            } else {
+                previousOdometer = reading.odometer
+            }
+        }
+
+        let odometerSpan: Int64 = {
+            guard let low = minOdometer, let high = maxOdometer, high > low else {
+                return 0
+            }
+            return high - low
+        }()
+        let trackedDistance = max(fuelStats.trackedDistance, odometerSpan)
+
+        let costPerDistanceText: String
+        if trackedDistance > 0 {
+            let centsPerUnit = (totalSpendCents + trackedDistance / 2) / trackedDistance
+            if totalSpendCents > 0 && centsPerUnit == 0 {
+                costPerDistanceText = "<$0.01 /mi"
+            } else {
+                costPerDistanceText = "\(Formatting.cents(centsPerUnit)) /mi"
+            }
+        } else {
+            costPerDistanceText = "—"
+        }
+
+        let centsByCategory = Dictionary(
+            uniqueKeysWithValues: buildSummary.byCategory.map { ($0.category, $0.totalCostCents) }
+        )
+        let modCategorySpend = buildCategoryRows
+            .map { row in
+                PreparedModCategorySpend(
+                    from: row,
+                    totalCents: centsByCategory[row.category] ?? 0
+                )
+            }
+            .sorted {
+                if $0.totalCents != $1.totalCents {
+                    return $0.totalCents > $1.totalCents
+                }
+                return $0.category < $1.category
+            }
+
+        let allMonthKeys = Set(monthlySpendByKey.keys).union(monthlyDistanceByKey.keys).sorted()
+        let monthlyActivity: [PreparedMonthlyVehicleActivity] = allMonthKeys.compactMap { key in
+            guard let monthDate = Formatting.monthDate(fromMonthKey: key) else {
+                return nil
+            }
+            let distance = monthlyDistanceByKey[key] ?? 0
+            let spendCents = monthlySpendByKey[key] ?? 0
+            return PreparedMonthlyVehicleActivity(
+                monthKey: key,
+                shortMonthLabel: Formatting.shortMonthLabel(fromMonthKey: key),
+                monthDate: monthDate,
+                distanceDriven: distance,
+                distanceMiles: Double(distance),
+                formattedDistance: Formatting.odometer(distance),
+                totalSpendCents: spendCents,
+                totalSpendDollars: Double(spendCents) / 100.0,
+                formattedSpend: Formatting.cents(spendCents)
+            )
+        }
+
+        let splitSummary =
+            "Fuel \(Formatting.cents(fuelSpendCents)) · Service \(Formatting.cents(serviceSpendCents)) · Mods \(Formatting.cents(modSpendCents))"
+
+        return PreparedVehicleAnalytics(
+            totalSpendCents: totalSpendCents,
+            totalSpendText: Formatting.cents(totalSpendCents),
+            trackedDistance: trackedDistance,
+            costPerDistanceText: costPerDistanceText,
+            categorySplitSummaryText: splitSummary,
+            ownershipSlices: ownershipSlices,
+            modCategorySpend: modCategorySpend,
+            monthlyActivity: monthlyActivity
+        )
     }
 
     public static func statusPresentation(for status: DueStatus) -> (label: String, systemImage: String) {
