@@ -30,6 +30,14 @@ Preserve Rust/SQLite throughput and 120Hz ProMotion frame pacing across future c
 3. **Zero Per-Row FFI or Formatting in Views:** Never call UniFFI functions or `Formatting.*` per row inside scrolling `List` / `ScrollView` row bodies; read preformatted strings and $O(1)$ lookup maps from `PreparedVehicleState`.
 4. **No Offscreen Overdraw on Scrolling Rows:** Never apply `.shadow(...)`, `.blur(...)`, or `.glassEffect(...)` modifiers to scrolling `List` rows (reserve Liquid Glass for floating navigation/toolbar/camera HUD chrome).
 
+## Apple Human Interface Guidelines (HIG) & iOS 27 Adherence
+All SwiftUI views and UI updates under `ios/OpenDiff` MUST follow these HIG & iOS 27 standards:
+1. **iOS 27 Liquid Glass & System Chrome:** Let native `TabView`, `NavigationStack`, and `.toolbar` containers provide Liquid Glass chrome automatically; never apply custom `.glassEffect` or `.blur` modifiers inside scrolling `List` rows or custom cards, and never put custom opaque backgrounds on toolbar items or `Menu` triggers. Group adjacent trailing bar buttons in `ToolbarItemGroup` so iOS 27 merges them into a single glass capsule.
+2. **Edge-to-Edge Scrolling, Safe Areas & Tab Bar Clearance:** Let `List` and `ScrollView` content scroll naturally beneath translucent top/bottom bars, use `.safeAreaInset(edge: .bottom)` for pinned bottom actions, apply `.toolbar(.hidden, for: .tabBar)` on pushed detail destinations, and enforce a minimum 44×44 pt touch target on every interactive control.
+3. **Native Menu & Metadata Conventions:** Follow Apple menu conventions—never add redundant `"Active"` text prefixes to selected menu items, and use the middle dot `·` (`U+00B7`, formatted as `" · "`) rather than heavy `•` (`U+2022`) bullets for inline metadata separators. Protect dates, odometers, and prices against truncation with concise cached formats and `.layoutPriority`.
+4. **Form Clarity & Input Ergonomics:** Pair every form input with a persistent inline label (`LabeledContent` or field caption—never rely solely on disappearing placeholder text), keep `NumericTextField`'s UIKit `.done` checkmark accessory intact, and apply `.scrollDismissesKeyboard(.interactively)` on scrolling forms.
+5. **Dynamic Type, Dark Mode & Deployment Compatibility (Xcode 27 / iOS 17.0):** Use semantic font styles, SF Symbols, and adaptive system colors without fixed row heights that clip scaled text, and guard any iOS 26/27-exclusive APIs with `#available` checks so builds targeting iOS `17.0` in `ios/OpenDiff/project.yml` remain compatible.
+
 ## Mandatory Change Loop Protocol
 Before concluding any implementation task, you MUST execute and pass all checks:
 1. `cargo fmt --all -- --check` (run `cargo fmt --all` if needed)

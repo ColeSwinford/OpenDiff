@@ -2652,24 +2652,23 @@ final class OpenDiffClientTests: XCTestCase {
             referenceDate: refDate
         )
 
-        // Single-vehicle garage: active row must NOT prefix "Active" to menuSubtitleText.
+        // Single-vehicle garage: subtitleText never carries an "Active" prefix.
         let singleVehicleRows = bothVehicle.preparedGarageVehicles
         XCTAssertEqual(singleVehicleRows.count, 1)
         let singleAltimaRow = try XCTUnwrap(singleVehicleRows.first)
         XCTAssertTrue(singleAltimaRow.isSelected)
         XCTAssertEqual(singleAltimaRow.subtitleText, "264,685 mi · ABC-1234")
-        XCTAssertEqual(singleAltimaRow.menuSubtitleText, "264,685 mi · ABC-1234")
 
-        // 2. Odometer only (whitespace-only license plate ignored)
+        // 2. Odometer only (whitespace-only license plate ignored), 22-char name <= 25 preserves non-breaking spaces
         let odometerOnlyVehicle = try await worker.createVehicle(
             NewVehicle(
-                year: 2021,
-                make: "Subaru",
-                model: "Outback",
+                year: 2026,
+                make: "Toyota",
+                model: "GR Corolla",
                 licensePlate: "   \t  ",
                 vin: nil,
                 notes: nil,
-                icon: "wagon",
+                icon: "hatchback",
                 colorHex: "#15803D"
             ),
             initialOdometer: 142_800,
@@ -2677,12 +2676,12 @@ final class OpenDiffClientTests: XCTestCase {
             referenceDate: refDate
         )
 
-        // 3. License plate only (no odometer)
+        // 3. License plate only (no odometer), exact 25-char boundary ("2026 Toyota Corolla Apex1")
         let plateOnlyVehicle = try await worker.createVehicle(
             NewVehicle(
-                year: 2022,
+                year: 2026,
                 make: "Toyota",
-                model: "GR86",
+                model: "Corolla Apex1",
                 licensePlate: " TRACK-86 ",
                 vin: nil,
                 notes: nil,
@@ -2693,12 +2692,12 @@ final class OpenDiffClientTests: XCTestCase {
             referenceDate: refDate
         )
 
-        // 4. Neither odometer nor license plate (active vehicle, >28 char name)
+        // 4. Neither odometer nor license plate (active vehicle, 26-char name >= 26 wraps cleanly without NBSP)
         let neitherVehicle = try await worker.createVehicle(
             NewVehicle(
-                year: 2024,
-                make: "ExtremelyLongManufacturerName",
-                model: "LongModelEdition",
+                year: 2026,
+                make: "Toyota",
+                model: "GR Corolla XSE",
                 licensePlate: nil,
                 vin: nil,
                 notes: nil,
@@ -2718,28 +2717,30 @@ final class OpenDiffClientTests: XCTestCase {
         XCTAssertEqual(altimaRow.menuTitle, "2006\u{00A0}Nissan\u{00A0}Altima")
         XCTAssertEqual(altimaRow.odometerText, "264,685 mi")
         XCTAssertEqual(altimaRow.subtitleText, "264,685 mi · ABC-1234")
-        XCTAssertEqual(altimaRow.menuSubtitleText, "264,685 mi · ABC-1234")
 
-        let outbackRow = try XCTUnwrap(rows.first { $0.id == odometerOnlyVehicle.value.id })
-        XCTAssertFalse(outbackRow.isSelected)
-        XCTAssertEqual(outbackRow.odometerText, "142,800 mi")
-        XCTAssertEqual(outbackRow.subtitleText, "142,800 mi")
-        XCTAssertEqual(outbackRow.menuSubtitleText, "142,800 mi")
+        let corollaRow = try XCTUnwrap(rows.first { $0.id == odometerOnlyVehicle.value.id })
+        XCTAssertFalse(corollaRow.isSelected)
+        XCTAssertEqual(corollaRow.title.count, 22)
+        XCTAssertEqual(corollaRow.menuTitle, "2026\u{00A0}Toyota\u{00A0}GR\u{00A0}Corolla")
+        XCTAssertEqual(corollaRow.odometerText, "142,800 mi")
+        XCTAssertEqual(corollaRow.subtitleText, "142,800 mi")
 
-        let gr86Row = try XCTUnwrap(rows.first { $0.id == plateOnlyVehicle.value.id })
-        XCTAssertFalse(gr86Row.isSelected)
-        XCTAssertNil(gr86Row.odometerText)
-        XCTAssertEqual(gr86Row.subtitleText, "TRACK-86")
-        XCTAssertEqual(gr86Row.menuSubtitleText, "TRACK-86")
+        let boundaryRow = try XCTUnwrap(rows.first { $0.id == plateOnlyVehicle.value.id })
+        XCTAssertFalse(boundaryRow.isSelected)
+        XCTAssertEqual(boundaryRow.title.count, 25)
+        XCTAssertEqual(boundaryRow.menuTitle, "2026\u{00A0}Toyota\u{00A0}Corolla\u{00A0}Apex1")
+        XCTAssertNil(boundaryRow.odometerText)
+        XCTAssertEqual(boundaryRow.subtitleText, "TRACK-86")
 
-        let tractorRow = try XCTUnwrap(rows.first { $0.id == neitherVehicle.value.id })
-        XCTAssertTrue(tractorRow.isSelected)
-        XCTAssertNil(tractorRow.odometerText)
-        XCTAssertNil(tractorRow.subtitleText)
-        XCTAssertEqual(tractorRow.menuSubtitleText, "Active")
-        XCTAssertFalse(tractorRow.menuTitle.contains("\u{00A0}"))
+        let longRow = try XCTUnwrap(rows.first { $0.id == neitherVehicle.value.id })
+        XCTAssertTrue(longRow.isSelected)
+        XCTAssertEqual(longRow.title.count, 26)
+        XCTAssertEqual(longRow.menuTitle, "2026 Toyota GR Corolla XSE")
+        XCTAssertFalse(longRow.menuTitle.contains("\u{00A0}"))
+        XCTAssertNil(longRow.odometerText)
+        XCTAssertNil(longRow.subtitleText)
 
-        // Switch active selection to multi-vehicle Altima row: menuSubtitleText prefixes "Active · " while subtitleText stays unchanged.
+        // Switching selection in a multi-vehicle garage leaves subtitleText clean without an "Active" prefix.
         let selectedAltimaResult = try await worker.selectVehiclePrepared(
             bothVehicle.value.id,
             referenceDate: refDate
@@ -2749,6 +2750,5 @@ final class OpenDiffClientTests: XCTestCase {
         )
         XCTAssertTrue(activeAltimaRow.isSelected)
         XCTAssertEqual(activeAltimaRow.subtitleText, "264,685 mi · ABC-1234")
-        XCTAssertEqual(activeAltimaRow.menuSubtitleText, "Active · 264,685 mi · ABC-1234")
     }
 }

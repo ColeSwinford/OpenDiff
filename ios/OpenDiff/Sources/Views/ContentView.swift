@@ -114,8 +114,8 @@ struct VehiclePickerMenu: View {
                         }
                     } label: {
                         Text(row.menuTitle)
-                        if let menuSubtitleText = row.menuSubtitleText {
-                            Text(menuSubtitleText)
+                        if let subtitleText = row.subtitleText {
+                            Text(subtitleText)
                         }
                         if let vehicle = store.vehicle(id: row.id),
                            let iconImage = VehicleMenuIconRenderer.renderIcon(
