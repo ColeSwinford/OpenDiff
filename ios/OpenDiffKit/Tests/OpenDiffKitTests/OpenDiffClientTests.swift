@@ -2652,6 +2652,14 @@ final class OpenDiffClientTests: XCTestCase {
             referenceDate: refDate
         )
 
+        // Single-vehicle garage: active row must NOT prefix "Active" to menuSubtitleText.
+        let singleVehicleRows = bothVehicle.preparedGarageVehicles
+        XCTAssertEqual(singleVehicleRows.count, 1)
+        let singleAltimaRow = try XCTUnwrap(singleVehicleRows.first)
+        XCTAssertTrue(singleAltimaRow.isSelected)
+        XCTAssertEqual(singleAltimaRow.subtitleText, "264,685 mi · ABC-1234")
+        XCTAssertEqual(singleAltimaRow.menuSubtitleText, "264,685 mi · ABC-1234")
+
         // 2. Odometer only (whitespace-only license plate ignored)
         let odometerOnlyVehicle = try await worker.createVehicle(
             NewVehicle(
@@ -2710,21 +2718,37 @@ final class OpenDiffClientTests: XCTestCase {
         XCTAssertEqual(altimaRow.menuTitle, "2006\u{00A0}Nissan\u{00A0}Altima")
         XCTAssertEqual(altimaRow.odometerText, "264,685 mi")
         XCTAssertEqual(altimaRow.subtitleText, "264,685 mi · ABC-1234")
+        XCTAssertEqual(altimaRow.menuSubtitleText, "264,685 mi · ABC-1234")
 
         let outbackRow = try XCTUnwrap(rows.first { $0.id == odometerOnlyVehicle.value.id })
         XCTAssertFalse(outbackRow.isSelected)
         XCTAssertEqual(outbackRow.odometerText, "142,800 mi")
         XCTAssertEqual(outbackRow.subtitleText, "142,800 mi")
+        XCTAssertEqual(outbackRow.menuSubtitleText, "142,800 mi")
 
         let gr86Row = try XCTUnwrap(rows.first { $0.id == plateOnlyVehicle.value.id })
         XCTAssertFalse(gr86Row.isSelected)
         XCTAssertNil(gr86Row.odometerText)
         XCTAssertEqual(gr86Row.subtitleText, "TRACK-86")
+        XCTAssertEqual(gr86Row.menuSubtitleText, "TRACK-86")
 
         let tractorRow = try XCTUnwrap(rows.first { $0.id == neitherVehicle.value.id })
         XCTAssertTrue(tractorRow.isSelected)
         XCTAssertNil(tractorRow.odometerText)
         XCTAssertNil(tractorRow.subtitleText)
+        XCTAssertEqual(tractorRow.menuSubtitleText, "Active")
         XCTAssertFalse(tractorRow.menuTitle.contains("\u{00A0}"))
+
+        // Switch active selection to multi-vehicle Altima row: menuSubtitleText prefixes "Active · " while subtitleText stays unchanged.
+        let selectedAltimaResult = try await worker.selectVehiclePrepared(
+            bothVehicle.value.id,
+            referenceDate: refDate
+        )
+        let activeAltimaRow = try XCTUnwrap(
+            selectedAltimaResult.preparedGarageVehicles.first { $0.id == bothVehicle.value.id }
+        )
+        XCTAssertTrue(activeAltimaRow.isSelected)
+        XCTAssertEqual(activeAltimaRow.subtitleText, "264,685 mi · ABC-1234")
+        XCTAssertEqual(activeAltimaRow.menuSubtitleText, "Active · 264,685 mi · ABC-1234")
     }
 }

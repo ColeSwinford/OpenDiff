@@ -250,6 +250,7 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
     public let menuTitle: String
     public let odometerText: String?
     public let subtitleText: String?
+    public let menuSubtitleText: String?
     public let subtitle: String
     public let accessibilitySelectLabel: String
     public let accessibilityEditLabel: String
@@ -257,7 +258,12 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
     public let colorHex: String
     public let isSelected: Bool
 
-    public init(vehicle: Vehicle, isSelected: Bool, currentOdometerText: String?) {
+    public init(
+        vehicle: Vehicle,
+        isSelected: Bool,
+        currentOdometerText: String?,
+        isMultiVehicleGarage: Bool = false
+    ) {
         let title = Formatting.vehicleTitle(vehicle)
         let menuTitle = title.count <= 28
             ? title.replacingOccurrences(of: " ", with: "\u{00A0}")
@@ -278,6 +284,15 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
         }
 
         let subtitleText = subtitleParts.isEmpty ? nil : subtitleParts.joined(separator: " · ")
+        let menuSubtitleText: String?
+        if isMultiVehicleGarage && isSelected {
+            var menuParts = ["Active"]
+            menuParts.append(contentsOf: subtitleParts)
+            menuSubtitleText = menuParts.joined(separator: " · ")
+        } else {
+            menuSubtitleText = subtitleText
+        }
+
         let subtitle: String
         if let subtitleText {
             subtitle = subtitleText
@@ -292,6 +307,7 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
         self.menuTitle = menuTitle
         self.odometerText = resolvedOdometer
         self.subtitleText = subtitleText
+        self.menuSubtitleText = menuSubtitleText
         self.subtitle = subtitle
         self.accessibilitySelectLabel = isSelected ? "\(title), Active Vehicle" : "Select \(title)"
         self.accessibilityEditLabel = "Edit \(title)"
@@ -306,12 +322,14 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
         currentOdometerText: String?
     ) -> [PreparedGarageVehicleRow] {
         let activeId = activeSnapshot?.vehicle.id
+        let isMultiVehicleGarage = vehicles.count > 1
         return vehicles.map { vehicle in
             let isSelected = vehicle.id == activeId
             return PreparedGarageVehicleRow(
                 vehicle: vehicle,
                 isSelected: isSelected,
-                currentOdometerText: isSelected ? currentOdometerText : nil
+                currentOdometerText: isSelected ? currentOdometerText : nil,
+                isMultiVehicleGarage: isMultiVehicleGarage
             )
         }
     }
@@ -322,12 +340,14 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
         odometerTextsByVehicleId: [Int64: String]
     ) -> [PreparedGarageVehicleRow] {
         let activeId = activeSnapshot?.vehicle.id
+        let isMultiVehicleGarage = vehicles.count > 1
         return vehicles.map { vehicle in
             let isSelected = vehicle.id == activeId
             return PreparedGarageVehicleRow(
                 vehicle: vehicle,
                 isSelected: isSelected,
-                currentOdometerText: odometerTextsByVehicleId[vehicle.id]
+                currentOdometerText: odometerTextsByVehicleId[vehicle.id],
+                isMultiVehicleGarage: isMultiVehicleGarage
             )
         }
     }
