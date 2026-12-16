@@ -106,16 +106,21 @@ struct VehiclePickerMenu: View {
             let selectedRow = store.preparedGarageVehicles.first { $0.isSelected }
             Menu {
                 ForEach(store.preparedGarageVehicles) { row in
-                    Button {
-                        guard row.id != store.selectedVehicleId else { return }
-                        OpenDiffHaptics.selection()
-                        Task {
-                            await store.selectVehicle(row.id)
-                        }
-                    } label: {
+                    Toggle(
+                        isOn: Binding(
+                            get: { row.isSelected },
+                            set: { isOn in
+                                guard isOn, row.id != store.selectedVehicleId else { return }
+                                OpenDiffHaptics.selection()
+                                Task {
+                                    await store.selectVehicle(row.id)
+                                }
+                            }
+                        )
+                    ) {
                         Text(row.menuTitle)
-                        if let odometerText = row.odometerText {
-                            Text(odometerText)
+                        if let subtitleText = row.subtitleText {
+                            Text(subtitleText)
                         }
                         if let vehicle = store.vehicle(id: row.id),
                            let iconImage = VehicleMenuIconRenderer.renderIcon(

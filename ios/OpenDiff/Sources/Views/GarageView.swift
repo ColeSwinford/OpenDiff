@@ -75,11 +75,13 @@ struct GarageView: View {
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
 
-                                Text(row.subtitle)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .openDiffNumeric()
+                                if let subtitleText = row.subtitleText {
+                                    Text(subtitleText)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .openDiffNumeric()
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

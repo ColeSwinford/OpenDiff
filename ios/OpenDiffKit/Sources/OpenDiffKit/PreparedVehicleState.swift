@@ -249,6 +249,7 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
     public let title: String
     public let menuTitle: String
     public let odometerText: String?
+    public let subtitleText: String?
     public let subtitle: String
     public let accessibilitySelectLabel: String
     public let accessibilityEditLabel: String
@@ -261,16 +262,25 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
         let menuTitle = title.count <= 28
             ? title.replacingOccurrences(of: " ", with: "\u{00A0}")
             : title
+        let trimmedOdometer = currentOdometerText?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedOdometer = (trimmedOdometer?.isEmpty == false) ? trimmedOdometer : nil
+        let trimmedPlate = vehicle.licensePlate?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedPlate = (trimmedPlate?.isEmpty == false) ? trimmedPlate : nil
+
         var subtitleParts: [String] = []
-        if let currentOdometerText {
-            subtitleParts.append(currentOdometerText)
+        if let resolvedOdometer {
+            subtitleParts.append(resolvedOdometer)
         }
-        if let plate = vehicle.licensePlate, !plate.isEmpty {
-            subtitleParts.append(plate)
+        if let resolvedPlate {
+            subtitleParts.append(resolvedPlate)
         }
+
+        let subtitleText = subtitleParts.isEmpty ? nil : subtitleParts.joined(separator: " · ")
         let subtitle: String
-        if !subtitleParts.isEmpty {
-            subtitle = subtitleParts.joined(separator: " · ")
+        if let subtitleText {
+            subtitle = subtitleText
         } else if vehicle.year == nil {
             subtitle = "Equipment"
         } else {
@@ -280,7 +290,8 @@ public struct PreparedGarageVehicleRow: Equatable, Sendable, Identifiable {
         self.id = vehicle.id
         self.title = title
         self.menuTitle = menuTitle
-        self.odometerText = currentOdometerText
+        self.odometerText = resolvedOdometer
+        self.subtitleText = subtitleText
         self.subtitle = subtitle
         self.accessibilitySelectLabel = isSelected ? "\(title), Active Vehicle" : "Select \(title)"
         self.accessibilityEditLabel = "Edit \(title)"

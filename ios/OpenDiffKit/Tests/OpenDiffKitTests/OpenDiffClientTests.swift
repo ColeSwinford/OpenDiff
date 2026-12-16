@@ -2635,23 +2635,58 @@ final class OpenDiffClientTests: XCTestCase {
         let refDate = "2026-12-15"
         let worker = try await OpenDiffBackgroundWorker.openInMemory(referenceDate: refDate)
 
-        let first = try await worker.createVehicle(
+        // 1. Both odometer and license plate (trimmed)
+        let bothVehicle = try await worker.createVehicle(
             NewVehicle(
                 year: 2006,
                 make: "Nissan",
                 model: "Altima",
-                licensePlate: nil,
+                licensePlate: "  ABC-1234  ",
                 vin: nil,
                 notes: nil,
                 icon: "sedan",
                 colorHex: "#1C1C1E"
+            ),
+            initialOdometer: 264_685,
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+
+        // 2. Odometer only (whitespace-only license plate ignored)
+        let odometerOnlyVehicle = try await worker.createVehicle(
+            NewVehicle(
+                year: 2021,
+                make: "Subaru",
+                model: "Outback",
+                licensePlate: "   \t  ",
+                vin: nil,
+                notes: nil,
+                icon: "wagon",
+                colorHex: "#15803D"
             ),
             initialOdometer: 142_800,
             includeEvaluations: false,
             referenceDate: refDate
         )
 
-        let second = try await worker.createVehicle(
+        // 3. License plate only (no odometer)
+        let plateOnlyVehicle = try await worker.createVehicle(
+            NewVehicle(
+                year: 2022,
+                make: "Toyota",
+                model: "GR86",
+                licensePlate: " TRACK-86 ",
+                vin: nil,
+                notes: nil,
+                icon: "coupe",
+                colorHex: "#DC2626"
+            ),
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+
+        // 4. Neither odometer nor license plate (active vehicle, >28 char name)
+        let neitherVehicle = try await worker.createVehicle(
             NewVehicle(
                 year: 2024,
                 make: "ExtremelyLongManufacturerName",
@@ -2666,18 +2701,30 @@ final class OpenDiffClientTests: XCTestCase {
             referenceDate: refDate
         )
 
-        let rows = second.preparedGarageVehicles
-        XCTAssertEqual(rows.count, 2)
+        let rows = neitherVehicle.preparedGarageVehicles
+        XCTAssertEqual(rows.count, 4)
 
-        let altimaRow = try XCTUnwrap(rows.first { $0.id == first.value.id })
+        let altimaRow = try XCTUnwrap(rows.first { $0.id == bothVehicle.value.id })
         XCTAssertFalse(altimaRow.isSelected)
         XCTAssertEqual(altimaRow.title, "2006 Nissan Altima")
         XCTAssertEqual(altimaRow.menuTitle, "2006\u{00A0}Nissan\u{00A0}Altima")
-        XCTAssertEqual(altimaRow.odometerText, "142,800 mi")
+        XCTAssertEqual(altimaRow.odometerText, "264,685 mi")
+        XCTAssertEqual(altimaRow.subtitleText, "264,685 mi · ABC-1234")
 
-        let tractorRow = try XCTUnwrap(rows.first { $0.id == second.value.id })
+        let outbackRow = try XCTUnwrap(rows.first { $0.id == odometerOnlyVehicle.value.id })
+        XCTAssertFalse(outbackRow.isSelected)
+        XCTAssertEqual(outbackRow.odometerText, "142,800 mi")
+        XCTAssertEqual(outbackRow.subtitleText, "142,800 mi")
+
+        let gr86Row = try XCTUnwrap(rows.first { $0.id == plateOnlyVehicle.value.id })
+        XCTAssertFalse(gr86Row.isSelected)
+        XCTAssertNil(gr86Row.odometerText)
+        XCTAssertEqual(gr86Row.subtitleText, "TRACK-86")
+
+        let tractorRow = try XCTUnwrap(rows.first { $0.id == neitherVehicle.value.id })
         XCTAssertTrue(tractorRow.isSelected)
         XCTAssertNil(tractorRow.odometerText)
+        XCTAssertNil(tractorRow.subtitleText)
         XCTAssertFalse(tractorRow.menuTitle.contains("\u{00A0}"))
     }
 }
