@@ -2751,4 +2751,120 @@ final class OpenDiffClientTests: XCTestCase {
         XCTAssertTrue(activeAltimaRow.isSelected)
         XCTAssertEqual(activeAltimaRow.subtitleText, "264,685 mi · ABC-1234")
     }
+
+    func testBootstrapRestoresPreferredVehicleIdAndFallsBackGracefullyOnStaleOrEmptyId() async throws {
+        let refDate = "2026-12-15"
+        let tempDir = try makeTempDirectory()
+        let dbPath = fileSystemPath(for: tempDir.appendingPathComponent("preferred-vehicle.sqlite"))
+
+        // Empty database with stale saved ID must return nil selection without throwing.
+        let emptyOpen = try await OpenDiffBackgroundWorker.openBootstrap(
+            path: dbPath,
+            includeEvaluations: false,
+            preferredVehicleId: 999_999,
+            referenceDate: refDate
+        )
+        XCTAssertTrue(emptyOpen.payload.snapshot.vehicles.isEmpty)
+        XCTAssertNil(emptyOpen.payload.snapshot.activeSnapshot)
+        XCTAssertNil(emptyOpen.payload.preparedVehicleState)
+
+        // Seed 3 vehicles with distinct odometer data on v2 and v3.
+        let v1 = try await emptyOpen.worker.createVehicle(
+            NewVehicle(
+                year: 2020,
+                make: "Honda",
+                model: "Civic",
+                licensePlate: "FIRST-1",
+                vin: nil,
+                notes: nil,
+                icon: "sedan",
+                colorHex: "#1C1C1E"
+            ),
+            initialOdometer: 45_000,
+            includeEvaluations: false,
+            referenceDate: refDate
+        ).value
+
+        let v2 = try await emptyOpen.worker.createVehicle(
+            NewVehicle(
+                year: 2006,
+                make: "Nissan",
+                model: "Altima",
+                licensePlate: "SECOND-2",
+                vin: nil,
+                notes: nil,
+                icon: "sedan",
+                colorHex: "#2563EB"
+            ),
+            initialOdometer: 264_685,
+            includeEvaluations: false,
+            referenceDate: refDate
+        ).value
+
+        let v3 = try await emptyOpen.worker.createVehicle(
+            NewVehicle(
+                year: 2026,
+                make: "Toyota",
+                model: "GR Corolla",
+                licensePlate: "THIRD-3",
+                vin: nil,
+                notes: nil,
+                icon: "hatchback",
+                colorHex: "#DC2626"
+            ),
+            initialOdometer: 1_250,
+            includeEvaluations: false,
+            referenceDate: refDate
+        ).value
+
+        // Cold launch with matching non-first preferredVehicleId restores v2 and its snapshot.
+        let restoreV2 = try await OpenDiffBackgroundWorker.openBootstrap(
+            path: dbPath,
+            includeEvaluations: false,
+            preferredVehicleId: v2.id,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(restoreV2.payload.snapshot.activeSnapshot?.vehicle.id, v2.id)
+        XCTAssertEqual(restoreV2.payload.preparedVehicleState?.vehicleId, v2.id)
+        XCTAssertEqual(restoreV2.payload.preparedVehicleState?.currentOdometerText, "264,685 mi")
+        XCTAssertEqual(
+            restoreV2.payload.preparedGarageVehicles.first(where: { $0.isSelected })?.id,
+            v2.id
+        )
+
+        // Cold launch with matching third vehicle restores v3.
+        let restoreV3 = try await OpenDiffBackgroundWorker.openBootstrap(
+            path: dbPath,
+            includeEvaluations: false,
+            preferredVehicleId: v3.id,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(restoreV3.payload.snapshot.activeSnapshot?.vehicle.id, v3.id)
+        XCTAssertEqual(restoreV3.payload.preparedVehicleState?.currentOdometerText, "1,250 mi")
+
+        // Delete v2, then cold-launch with stale v2.id -> must fall back cleanly to first vehicle (v1).
+        _ = try await restoreV3.worker.deleteVehicle(
+            id: v2.id,
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+        let restoreStale = try await OpenDiffBackgroundWorker.openBootstrap(
+            path: dbPath,
+            includeEvaluations: false,
+            preferredVehicleId: v2.id,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(restoreStale.payload.snapshot.activeSnapshot?.vehicle.id, v1.id)
+        XCTAssertEqual(restoreStale.payload.preparedVehicleState?.vehicleId, v1.id)
+        XCTAssertEqual(restoreStale.payload.preparedVehicleState?.currentOdometerText, "45,000 mi")
+
+        // Cold launch with nil preferredVehicleId selects the first vehicle.
+        let restoreNil = try await OpenDiffBackgroundWorker.openBootstrap(
+            path: dbPath,
+            includeEvaluations: false,
+            preferredVehicleId: nil,
+            referenceDate: refDate
+        )
+        XCTAssertEqual(restoreNil.payload.snapshot.activeSnapshot?.vehicle.id, v1.id)
+    }
 }

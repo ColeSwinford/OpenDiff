@@ -28,17 +28,36 @@ public final class OpenDiffClient {
         AppBootstrapSnapshot(vehicles: vehicles, activeSnapshot: activeVehicleSnapshot)
     }
 
-    public init(database: OpenDiffDatabase, referenceDate: String = Formatting.todayIsoDateString()) throws {
+    public init(
+        database: OpenDiffDatabase,
+        preferredVehicleId: Int64? = nil,
+        referenceDate: String = Formatting.todayIsoDateString()
+    ) throws {
         self.database = database
-        try refreshAll(referenceDate: referenceDate)
+        try refreshAll(preferredVehicleId: preferredVehicleId, referenceDate: referenceDate)
     }
 
-    public convenience init(path: String, referenceDate: String = todayIsoDate()) throws {
-        try self.init(database: try OpenDiffDatabase.open(path: path), referenceDate: referenceDate)
+    public convenience init(
+        path: String,
+        preferredVehicleId: Int64? = nil,
+        referenceDate: String = todayIsoDate()
+    ) throws {
+        try self.init(
+            database: try OpenDiffDatabase.open(path: path),
+            preferredVehicleId: preferredVehicleId,
+            referenceDate: referenceDate
+        )
     }
 
-    public static func openInMemory(referenceDate: String = todayIsoDate()) throws -> OpenDiffClient {
-        try OpenDiffClient(database: try OpenDiffDatabase.openInMemory(), referenceDate: referenceDate)
+    public static func openInMemory(
+        preferredVehicleId: Int64? = nil,
+        referenceDate: String = todayIsoDate()
+    ) throws -> OpenDiffClient {
+        try OpenDiffClient(
+            database: try OpenDiffDatabase.openInMemory(),
+            preferredVehicleId: preferredVehicleId,
+            referenceDate: referenceDate
+        )
     }
 
     // MARK: - Receipt / Pump OCR Parsing
@@ -157,9 +176,13 @@ public final class OpenDiffClient {
         try refreshSelectedVehicleData(referenceDate: referenceDate)
     }
 
-    public func refreshAll(referenceDate: String = Formatting.todayIsoDateString()) throws {
+    public func refreshAll(
+        preferredVehicleId: Int64? = nil,
+        referenceDate: String = Formatting.todayIsoDateString()
+    ) throws {
+        let targetVehicleId = preferredVehicleId ?? selectedVehicleId
         let snapshot = try database.getAppSnapshotAsOf(
-            activeVehicleId: selectedVehicleId,
+            activeVehicleId: targetVehicleId,
             referenceDate: referenceDate
         )
         apply(snapshot)

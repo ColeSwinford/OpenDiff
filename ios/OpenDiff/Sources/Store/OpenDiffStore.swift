@@ -126,6 +126,8 @@ final class OpenDiffStore: ObservableObject {
     @Published private(set) var hasCompletedBootstrap = false
     @Published var errorMessage: String?
 
+    private static let selectedVehicleIdDefaultsKey = "opendiff.selectedVehicleId"
+
     private var worker: OpenDiffBackgroundWorker?
     private let isHeadless: Bool
     private var isReloadingExternalChange = false
@@ -227,9 +229,11 @@ final class OpenDiffStore: ObservableObject {
             cString.map { String(cString: $0) }
         } ?? location.url.path
 
+        let savedVehicleId = isHeadless ? nil : persistedSelectedVehicleId()
         let (openedWorker, payload) = try await OpenDiffBackgroundWorker.openBootstrap(
             path: dbPath,
-            includeEvaluations: !isHeadless
+            includeEvaluations: !isHeadless,
+            preferredVehicleId: savedVehicleId
         )
 
         self.worker = openedWorker
@@ -864,6 +868,20 @@ final class OpenDiffStore: ObservableObject {
                 activeSnapshot: nil,
                 currentOdometerText: nil
             )
+        }
+        persistSelectedVehicleId(selectedVehicleId)
+    }
+
+    private func persistedSelectedVehicleId(userDefaults: UserDefaults = .standard) -> Int64? {
+        (userDefaults.object(forKey: Self.selectedVehicleIdDefaultsKey) as? NSNumber)?.int64Value
+    }
+
+    private func persistSelectedVehicleId(_ vehicleId: Int64?, userDefaults: UserDefaults = .standard) {
+        guard !isHeadless else { return }
+        if let vehicleId {
+            userDefaults.set(NSNumber(value: vehicleId), forKey: Self.selectedVehicleIdDefaultsKey)
+        } else {
+            userDefaults.removeObject(forKey: Self.selectedVehicleIdDefaultsKey)
         }
     }
 

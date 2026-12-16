@@ -125,18 +125,28 @@ public actor OpenDiffBackgroundWorker {
 
     public static func open(
         path: String,
+        preferredVehicleId: Int64? = nil,
         referenceDate: String = Formatting.todayIsoDateString()
     ) async throws -> OpenDiffBackgroundWorker {
-        let client = try OpenDiffClient(path: path, referenceDate: referenceDate)
+        let client = try OpenDiffClient(
+            path: path,
+            preferredVehicleId: preferredVehicleId,
+            referenceDate: referenceDate
+        )
         return OpenDiffBackgroundWorker(client: client)
     }
 
     public static func openBootstrap(
         path: String,
         includeEvaluations: Bool = true,
+        preferredVehicleId: Int64? = nil,
         referenceDate: String = Formatting.todayIsoDateString()
     ) async throws -> (worker: OpenDiffBackgroundWorker, payload: OpenDiffBootstrapPayload) {
-        let client = try OpenDiffClient(path: path, referenceDate: referenceDate)
+        let client = try OpenDiffClient(
+            path: path,
+            preferredVehicleId: preferredVehicleId,
+            referenceDate: referenceDate
+        )
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
@@ -249,9 +259,13 @@ public actor OpenDiffBackgroundWorker {
     }
 
     public static func openInMemory(
+        preferredVehicleId: Int64? = nil,
         referenceDate: String = Formatting.todayIsoDateString()
     ) async throws -> OpenDiffBackgroundWorker {
-        let client = try OpenDiffClient.openInMemory(referenceDate: referenceDate)
+        let client = try OpenDiffClient.openInMemory(
+            preferredVehicleId: preferredVehicleId,
+            referenceDate: referenceDate
+        )
         return OpenDiffBackgroundWorker(client: client)
     }
 
@@ -285,9 +299,10 @@ public actor OpenDiffBackgroundWorker {
 
     public func loadBootstrapPayload(
         includeEvaluations: Bool = true,
+        preferredVehicleId: Int64? = nil,
         referenceDate: String = todayIsoDate()
     ) throws -> OpenDiffBootstrapPayload {
-        try client.refreshAll(referenceDate: referenceDate)
+        try client.refreshAll(preferredVehicleId: preferredVehicleId, referenceDate: referenceDate)
         let evaluations = includeEvaluations
             ? client.allVehicleMaintenanceEvaluations(referenceDate: referenceDate)
             : [:]
