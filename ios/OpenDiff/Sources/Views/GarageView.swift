@@ -312,12 +312,14 @@ private struct VehicleEditorSheet: View {
                 }
 
                 Section("Vehicle or Equipment") {
-                    LabeledContent("Year (Optional)") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Year (Optional)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         NumericTextField(
                             placeholder: "e.g., 2006",
                             text: $yearText,
                             keyboardType: .numberPad,
-                            textAlignment: .right,
                             isFocused: $isYearFocused
                         )
                         .openDiffNumeric()

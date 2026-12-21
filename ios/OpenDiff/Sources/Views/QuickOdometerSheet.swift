@@ -94,21 +94,13 @@ struct QuickOdometerSheet: View {
                 }
 
                 Section("New Reading") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        LabeledContent("Odometer (mi)") {
-                            NumericTextField(
-                                placeholder: "Required",
-                                text: $odometerText,
-                                keyboardType: .numberPad,
-                                textAlignment: .right,
-                                isFocused: $isOdometerFocused
-                            )
-                            .openDiffNumeric()
-                        }
-
-                        if let positiveDelta {
-                            HStack {
-                                Spacer()
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text("Odometer (mi)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if let positiveDelta {
                                 StatusPill(
                                     text: "+\(Formatting.odometer(positiveDelta))",
                                     systemImage: "arrow.up.right",
@@ -117,6 +109,14 @@ struct QuickOdometerSheet: View {
                                 .openDiffNumeric()
                             }
                         }
+
+                        NumericTextField(
+                            placeholder: "Required",
+                            text: $odometerText,
+                            keyboardType: .numberPad,
+                            isFocused: $isOdometerFocused
+                        )
+                        .openDiffNumeric()
                     }
                     .openDiffValidationHighlight(
                         isInvalid: hasAttemptedSave && odometerValidationError != nil,
@@ -124,12 +124,11 @@ struct QuickOdometerSheet: View {
                     )
 
                     if isLowerThanCurrent, let currentOdometer {
-                        Label(
-                            "Entered reading is lower than current (\(Formatting.odometer(currentOdometer))).",
-                            systemImage: "exclamationmark.triangle.fill"
+                        OpenDiffValidationMessageView(
+                            message: "Entered reading is lower than current (\(Formatting.odometer(currentOdometer))).",
+                            systemImage: "exclamationmark.triangle.fill",
+                            color: .orange
                         )
-                        .font(.caption)
-                        .foregroundStyle(.orange)
                     }
 
                     IsoDatePickerRow(title: "Date", isoDate: $date)

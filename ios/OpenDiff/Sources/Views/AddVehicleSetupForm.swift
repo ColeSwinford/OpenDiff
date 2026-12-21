@@ -171,12 +171,14 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
             }
 
             Section {
-                LabeledContent("Year (Optional)") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Year (Optional)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     NumericTextField(
                         placeholder: "e.g., 2006",
                         text: $yearText,
                         keyboardType: .numberPad,
-                        textAlignment: .right,
                         isFocused: $isYearFocused
                     )
                     .openDiffNumeric()
@@ -210,12 +212,14 @@ struct AddVehicleSetupForm<FooterContent: View>: View {
                     message: modelValidationError
                 )
 
-                LabeledContent("Odometer (Optional)") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Odometer (Optional)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     NumericTextField(
                         placeholder: "e.g., 85,000",
                         text: $odometerText,
                         keyboardType: .numberPad,
-                        textAlignment: .right,
                         isFocused: $isOdometerFocused
                     )
                     .openDiffNumeric()
@@ -617,34 +621,35 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Required" : nil
     }
 
-    private var intervalMilesValidationError: String? {
+    private var isMissingBothIntervals: Bool {
+        intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var intervalMilesFormatError: String? {
         let trimmedMiles = intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedDays = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedMiles.isEmpty {
-            guard let value = Formatting.parseOdometer(trimmedMiles), value > 0 else {
-                return "Enter a positive whole number"
-            }
-            return nil
-        }
-        if trimmedDays.isEmpty {
-            return "Enter a mileage or time interval"
+        guard !trimmedMiles.isEmpty else { return nil }
+        guard let value = Formatting.parseOdometer(trimmedMiles), value > 0 else {
+            return "Enter a positive whole number"
         }
         return nil
     }
 
-    private var intervalDaysValidationError: String? {
-        let trimmedMiles = intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var intervalDaysFormatError: String? {
         let trimmedDays = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedDays.isEmpty {
-            guard let value = Int64(trimmedDays), value > 0 else {
-                return "Enter a positive whole number"
-            }
-            return nil
-        }
-        if trimmedMiles.isEmpty {
-            return "Enter a mileage or time interval"
+        guard !trimmedDays.isEmpty else { return nil }
+        guard let value = Int64(trimmedDays), value > 0 else {
+            return "Enter a positive whole number"
         }
         return nil
+    }
+
+    private var intervalMilesValidationError: String? {
+        intervalMilesFormatError ?? (isMissingBothIntervals ? "Enter a mileage or time interval" : nil)
+    }
+
+    private var intervalDaysValidationError: String? {
+        intervalDaysFormatError ?? (isMissingBothIntervals ? "Enter a mileage or time interval" : nil)
     }
 
     private var lastOdometerValidationError: String? {
@@ -692,35 +697,43 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
                 }
 
                 Section("Intervals (At Least One)") {
-                    LabeledContent("Mileage Interval (mi)") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Mileage Interval (mi)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         NumericTextField(
                             placeholder: "e.g., 5,000",
                             text: $intervalMilesText,
                             keyboardType: .numberPad,
-                            textAlignment: .right,
                             isFocused: $isIntervalMilesFocused
                         )
                         .openDiffNumeric()
                     }
                     .openDiffValidationHighlight(
-                        isInvalid: hasAttemptedSave && intervalMilesValidationError != nil,
-                        message: intervalMilesValidationError
+                        isInvalid: hasAttemptedSave && (isMissingBothIntervals || intervalMilesFormatError != nil),
+                        message: intervalMilesFormatError
                     )
 
-                    LabeledContent("Time Interval (days)") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Time Interval (days)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         NumericTextField(
                             placeholder: "e.g., 180",
                             text: $intervalDaysText,
                             keyboardType: .numberPad,
-                            textAlignment: .right,
                             isFocused: $isIntervalDaysFocused
                         )
                         .openDiffNumeric()
                     }
                     .openDiffValidationHighlight(
-                        isInvalid: hasAttemptedSave && intervalDaysValidationError != nil,
-                        message: intervalDaysValidationError
+                        isInvalid: hasAttemptedSave && (isMissingBothIntervals || intervalDaysFormatError != nil),
+                        message: intervalDaysFormatError
                     )
+
+                    if hasAttemptedSave && isMissingBothIntervals {
+                        OpenDiffValidationMessageView(message: "Enter a mileage or time interval")
+                    }
                 }
 
                 Section("Last Completed Baseline (Optional)") {
@@ -729,12 +742,14 @@ private struct BaselineMaintenanceDraftEditorSheet: View {
                         isoDate: $lastCompletedDate
                     )
 
-                    LabeledContent("Last Completed Odometer (mi)") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Last Completed Odometer (mi)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         NumericTextField(
                             placeholder: lastOdometerPlaceholder,
                             text: $lastCompletedOdometerText,
                             keyboardType: .numberPad,
-                            textAlignment: .right,
                             isFocused: $isLastOdometerFocused
                         )
                         .openDiffNumeric()

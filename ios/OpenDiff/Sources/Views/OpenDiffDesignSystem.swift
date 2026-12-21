@@ -365,6 +365,24 @@ private struct OpenDiffClearGlassModifier<S: InsettableShape>: ViewModifier {
     }
 }
 
+struct OpenDiffValidationMessageView: View {
+    let message: String
+    var systemImage: String = "exclamationmark.circle.fill"
+    var color: Color = .red
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: systemImage)
+                .font(.caption)
+            Text(message)
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(color)
+        .padding(.top, 2)
+    }
+}
+
 private struct OpenDiffValidationHighlightModifier: ViewModifier {
     let isInvalid: Bool
     let message: String?
@@ -384,10 +402,7 @@ private struct OpenDiffValidationHighlightModifier: ViewModifier {
                 )
 
             if isInvalid, let message, !message.isEmpty {
-                Label(message, systemImage: "exclamationmark.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                OpenDiffValidationMessageView(message: message)
             }
         }
         .animation(.easeInOut(duration: 0.18), value: isInvalid)

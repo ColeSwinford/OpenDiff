@@ -397,36 +397,38 @@ private struct ModificationEditorSheet: View {
         return nil
     }
 
-    private var intervalMilesValidationError: String? {
+    private var isMissingBothIntervals: Bool {
+        guard existingModification == nil && trackMaintenanceInterval else { return false }
+        return intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && intervalMonthsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var intervalMilesFormatError: String? {
         guard existingModification == nil && trackMaintenanceInterval else { return nil }
         let trimmedMiles = intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedMonths = intervalMonthsText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedMiles.isEmpty {
-            guard let parsed = Formatting.parseOdometer(trimmedMiles), parsed > 0 else {
-                return "Enter a positive whole number"
-            }
-            return nil
-        }
-        if trimmedMonths.isEmpty {
-            return "Enter miles or months interval"
+        guard !trimmedMiles.isEmpty else { return nil }
+        guard let parsed = Formatting.parseOdometer(trimmedMiles), parsed > 0 else {
+            return "Enter a positive whole number"
         }
         return nil
     }
 
-    private var intervalMonthsValidationError: String? {
+    private var intervalMonthsFormatError: String? {
         guard existingModification == nil && trackMaintenanceInterval else { return nil }
-        let trimmedMiles = intervalMilesText.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedMonths = intervalMonthsText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedMonths.isEmpty {
-            guard let parsed = Int32(trimmedMonths), parsed > 0 else {
-                return "Enter a positive whole number"
-            }
-            return nil
-        }
-        if trimmedMiles.isEmpty {
-            return "Enter miles or months interval"
+        guard !trimmedMonths.isEmpty else { return nil }
+        guard let parsed = Int32(trimmedMonths), parsed > 0 else {
+            return "Enter a positive whole number"
         }
         return nil
+    }
+
+    private var intervalMilesValidationError: String? {
+        intervalMilesFormatError ?? (isMissingBothIntervals ? "Enter miles or months interval" : nil)
+    }
+
+    private var intervalMonthsValidationError: String? {
+        intervalMonthsFormatError ?? (isMissingBothIntervals ? "Enter miles or months interval" : nil)
     }
 
     var body: some View {
@@ -497,12 +499,14 @@ private struct ModificationEditorSheet: View {
                 Section("Installation & Cost") {
                     IsoDatePickerRow(title: "Install Date", isoDate: $installDate)
 
-                    LabeledContent("Install Odometer (Optional)") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Install Odometer (Optional)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         NumericTextField(
                             placeholder: "Optional",
                             text: $installOdometerText,
                             keyboardType: .numberPad,
-                            textAlignment: .right,
                             isFocused: $isInstallOdometerFocused
                         )
                         .openDiffNumeric()
@@ -512,12 +516,14 @@ private struct ModificationEditorSheet: View {
                         message: installOdometerValidationError
                     )
 
-                    LabeledContent("Cost (Optional)") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Cost (Optional)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         NumericTextField(
                             placeholder: "0.00",
                             text: $costText,
                             keyboardType: .decimalPad,
-                            textAlignment: .right,
                             isFocused: $isCostFocused
                         )
                         .openDiffNumeric()
@@ -542,35 +548,43 @@ private struct ModificationEditorSheet: View {
                                     .focused($focusedField, equals: .linkedServiceType)
                             }
 
-                            LabeledContent("Interval Miles (mi)") {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Interval Miles (mi)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                                 NumericTextField(
                                     placeholder: "e.g., 5,000",
                                     text: $intervalMilesText,
                                     keyboardType: .numberPad,
-                                    textAlignment: .right,
                                     isFocused: $isIntervalMilesFocused
                                 )
                                 .openDiffNumeric()
                             }
                             .openDiffValidationHighlight(
-                                isInvalid: hasAttemptedSave && intervalMilesValidationError != nil,
-                                message: intervalMilesValidationError
+                                isInvalid: hasAttemptedSave && (isMissingBothIntervals || intervalMilesFormatError != nil),
+                                message: intervalMilesFormatError
                             )
 
-                            LabeledContent("Interval Months") {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Interval Months")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                                 NumericTextField(
                                     placeholder: "e.g., 12",
                                     text: $intervalMonthsText,
                                     keyboardType: .numberPad,
-                                    textAlignment: .right,
                                     isFocused: $isIntervalMonthsFocused
                                 )
                                 .openDiffNumeric()
                             }
                             .openDiffValidationHighlight(
-                                isInvalid: hasAttemptedSave && intervalMonthsValidationError != nil,
-                                message: intervalMonthsValidationError
+                                isInvalid: hasAttemptedSave && (isMissingBothIntervals || intervalMonthsFormatError != nil),
+                                message: intervalMonthsFormatError
                             )
+
+                            if hasAttemptedSave && isMissingBothIntervals {
+                                OpenDiffValidationMessageView(message: "Enter miles or months interval")
+                            }
                         }
                     } header: {
                         Text("Maintenance Interval (Optional)")

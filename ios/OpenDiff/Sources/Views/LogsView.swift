@@ -508,12 +508,14 @@ private struct ServiceRecordEditorSheet: View {
 
                     IsoDatePickerRow(title: "Date", isoDate: $date)
 
-                    LabeledContent("Odometer (mi)") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Odometer (mi)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         NumericTextField(
                             placeholder: "Required",
                             text: $odometerText,
                             keyboardType: .numberPad,
-                            textAlignment: .right,
                             isFocused: $isOdometerFocused
                         )
                         .openDiffNumeric()
@@ -523,12 +525,14 @@ private struct ServiceRecordEditorSheet: View {
                         message: odometerValidationError
                     )
 
-                    LabeledContent("Cost (Optional)") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Cost (Optional)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         NumericTextField(
                             placeholder: "0.00",
                             text: $costText,
                             keyboardType: .decimalPad,
-                            textAlignment: .right,
                             isFocused: $isCostFocused
                         )
                         .openDiffNumeric()
@@ -711,12 +715,14 @@ private struct EditOdometerEntrySheet: View {
                 }
 
                 Section("Odometer Reading") {
-                    LabeledContent("Odometer (mi)") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Odometer (mi)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         NumericTextField(
                             placeholder: "Required",
                             text: $odometerText,
                             keyboardType: .numberPad,
-                            textAlignment: .right,
                             isFocused: $isOdometerFocused
                         )
                         .openDiffNumeric()
