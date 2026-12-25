@@ -252,4 +252,50 @@ final class FormattingTests: XCTestCase {
         XCTAssertEqual(Formatting.shortDisplayDate(fromIsoDate: "2026-01-05"), "Jan 5, 2026")
         XCTAssertEqual(Formatting.shortDisplayDate(fromIsoDate: "not-a-date"), "not-a-date")
     }
+
+    func testCalendarFormattingAndReminderLeadDefaults() {
+        XCTAssertEqual(Formatting.calendarCadenceShortLabel(value: 1, unit: .days), "Daily")
+        XCTAssertEqual(Formatting.calendarCadenceShortLabel(value: 1, unit: .weeks), "Weekly")
+        XCTAssertEqual(Formatting.calendarCadenceShortLabel(value: 2, unit: .weeks), "Every 2 weeks")
+        XCTAssertEqual(Formatting.calendarCadenceShortLabel(value: 1, unit: .months), "Monthly")
+        XCTAssertEqual(Formatting.calendarCadenceShortLabel(value: 3, unit: .months), "Every 3 months")
+        XCTAssertEqual(Formatting.calendarCadenceShortLabel(value: 1, unit: .years), "Yearly")
+
+        XCTAssertEqual(
+            Formatting.calendarScheduleSummary(value: 1, unit: .years, anchorDate: "2027-01-01"),
+            "Yearly on Jan 1"
+        )
+        XCTAssertEqual(
+            Formatting.calendarScheduleSummary(value: 2, unit: .weeks, anchorDate: "2026-12-28"),
+            "Every 2 weeks"
+        )
+
+        XCTAssertEqual(
+            Formatting.calendarSchedulePreview(anchorDate: "2026-12-28", value: 2, unit: .weeks),
+            "Next: Dec 28, 2026 · Then Jan 11, 2027"
+        )
+        XCTAssertEqual(
+            Formatting.calendarSchedulePreview(anchorDate: "2026-01-31", value: 1, unit: .months),
+            "Next: Jan 31, 2026 · Then Feb 28, 2026"
+        )
+        XCTAssertEqual(
+            Formatting.calendarSchedulePreview(anchorDate: "2024-01-01", value: 1, unit: .years),
+            "Next: Jan 1, 2024 · Then Jan 1, 2025"
+        )
+
+        XCTAssertEqual(Formatting.defaultReminderLeadDays(forApproximateIntervalDays: 1), 0)
+        XCTAssertEqual(Formatting.defaultReminderLeadDays(forApproximateIntervalDays: 7), 1)
+        XCTAssertEqual(Formatting.defaultReminderLeadDays(forApproximateIntervalDays: 14), 1)
+        XCTAssertEqual(Formatting.defaultReminderLeadDays(forApproximateIntervalDays: 30), 14)
+        XCTAssertEqual(Formatting.defaultReminderLeadDays(forApproximateIntervalDays: nil), 14)
+
+        XCTAssertEqual(Formatting.reminderLeadDaysTitle(0), "On due date")
+        XCTAssertEqual(Formatting.reminderLeadDaysTitle(1), "1 day before")
+        XCTAssertEqual(Formatting.reminderLeadDaysTitle(3), "3 days before")
+        XCTAssertEqual(Formatting.reminderLeadDaysTitle(7), "1 week before")
+        XCTAssertEqual(Formatting.reminderLeadDaysTitle(14), "2 weeks before")
+        XCTAssertEqual(Formatting.reminderLeadDaysTitle(30), "1 month before")
+        XCTAssertEqual(Formatting.reminderLeadDaysFooterPhrase(0), "on date-based due dates")
+        XCTAssertEqual(Formatting.reminderLeadDaysFooterPhrase(7), "1 week before date-based due dates")
+    }
 }

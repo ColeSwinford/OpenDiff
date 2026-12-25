@@ -2165,10 +2165,14 @@ public struct MaintenanceRule: Equatable, Hashable {
     public var notes: String?
     public var notificationsEnabled: Bool
     public var countdownDisplay: CountdownDisplay
+    public var calendarIntervalValue: Int64?
+    public var calendarIntervalUnit: CalendarIntervalUnit?
+    public var calendarAnchorDate: String?
+    public var reminderLeadDays: Int64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: Int64, vehicleId: Int64, name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool, countdownDisplay: CountdownDisplay) {
+    public init(id: Int64, vehicleId: Int64, name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool, countdownDisplay: CountdownDisplay, calendarIntervalValue: Int64? = nil, calendarIntervalUnit: CalendarIntervalUnit? = nil, calendarAnchorDate: String? = nil, reminderLeadDays: Int64? = nil) {
         self.id = id
         self.vehicleId = vehicleId
         self.name = name
@@ -2179,6 +2183,10 @@ public struct MaintenanceRule: Equatable, Hashable {
         self.notes = notes
         self.notificationsEnabled = notificationsEnabled
         self.countdownDisplay = countdownDisplay
+        self.calendarIntervalValue = calendarIntervalValue
+        self.calendarIntervalUnit = calendarIntervalUnit
+        self.calendarAnchorDate = calendarAnchorDate
+        self.reminderLeadDays = reminderLeadDays
     }
 
     
@@ -2206,7 +2214,11 @@ public struct FfiConverterTypeMaintenanceRule: FfiConverterRustBuffer {
                 lastCompletedOdometer: FfiConverterOptionInt64.read(from: &buf), 
                 notes: FfiConverterOptionString.read(from: &buf), 
                 notificationsEnabled: FfiConverterBool.read(from: &buf), 
-                countdownDisplay: FfiConverterTypeCountdownDisplay.read(from: &buf)
+                countdownDisplay: FfiConverterTypeCountdownDisplay.read(from: &buf), 
+                calendarIntervalValue: FfiConverterOptionInt64.read(from: &buf), 
+                calendarIntervalUnit: FfiConverterOptionTypeCalendarIntervalUnit.read(from: &buf), 
+                calendarAnchorDate: FfiConverterOptionString.read(from: &buf), 
+                reminderLeadDays: FfiConverterOptionInt64.read(from: &buf)
         )
     }
 
@@ -2221,6 +2233,10 @@ public struct FfiConverterTypeMaintenanceRule: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.notes, into: &buf)
         FfiConverterBool.write(value.notificationsEnabled, into: &buf)
         FfiConverterTypeCountdownDisplay.write(value.countdownDisplay, into: &buf)
+        FfiConverterOptionInt64.write(value.calendarIntervalValue, into: &buf)
+        FfiConverterOptionTypeCalendarIntervalUnit.write(value.calendarIntervalUnit, into: &buf)
+        FfiConverterOptionString.write(value.calendarAnchorDate, into: &buf)
+        FfiConverterOptionInt64.write(value.reminderLeadDays, into: &buf)
     }
 }
 
@@ -2488,10 +2504,14 @@ public struct NewMaintenanceRule: Equatable, Hashable {
     public var notes: String?
     public var notificationsEnabled: Bool
     public var countdownDisplay: CountdownDisplay
+    public var calendarIntervalValue: Int64?
+    public var calendarIntervalUnit: CalendarIntervalUnit?
+    public var calendarAnchorDate: String?
+    public var reminderLeadDays: Int64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(vehicleId: Int64, name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool, countdownDisplay: CountdownDisplay) {
+    public init(vehicleId: Int64, name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool, countdownDisplay: CountdownDisplay, calendarIntervalValue: Int64? = nil, calendarIntervalUnit: CalendarIntervalUnit? = nil, calendarAnchorDate: String? = nil, reminderLeadDays: Int64? = nil) {
         self.vehicleId = vehicleId
         self.name = name
         self.intervalOdometer = intervalOdometer
@@ -2501,6 +2521,10 @@ public struct NewMaintenanceRule: Equatable, Hashable {
         self.notes = notes
         self.notificationsEnabled = notificationsEnabled
         self.countdownDisplay = countdownDisplay
+        self.calendarIntervalValue = calendarIntervalValue
+        self.calendarIntervalUnit = calendarIntervalUnit
+        self.calendarAnchorDate = calendarAnchorDate
+        self.reminderLeadDays = reminderLeadDays
     }
 
     
@@ -2527,7 +2551,11 @@ public struct FfiConverterTypeNewMaintenanceRule: FfiConverterRustBuffer {
                 lastCompletedOdometer: FfiConverterOptionInt64.read(from: &buf), 
                 notes: FfiConverterOptionString.read(from: &buf), 
                 notificationsEnabled: FfiConverterBool.read(from: &buf), 
-                countdownDisplay: FfiConverterTypeCountdownDisplay.read(from: &buf)
+                countdownDisplay: FfiConverterTypeCountdownDisplay.read(from: &buf), 
+                calendarIntervalValue: FfiConverterOptionInt64.read(from: &buf), 
+                calendarIntervalUnit: FfiConverterOptionTypeCalendarIntervalUnit.read(from: &buf), 
+                calendarAnchorDate: FfiConverterOptionString.read(from: &buf), 
+                reminderLeadDays: FfiConverterOptionInt64.read(from: &buf)
         )
     }
 
@@ -2541,6 +2569,10 @@ public struct FfiConverterTypeNewMaintenanceRule: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.notes, into: &buf)
         FfiConverterBool.write(value.notificationsEnabled, into: &buf)
         FfiConverterTypeCountdownDisplay.write(value.countdownDisplay, into: &buf)
+        FfiConverterOptionInt64.write(value.calendarIntervalValue, into: &buf)
+        FfiConverterOptionTypeCalendarIntervalUnit.write(value.calendarIntervalUnit, into: &buf)
+        FfiConverterOptionString.write(value.calendarAnchorDate, into: &buf)
+        FfiConverterOptionInt64.write(value.reminderLeadDays, into: &buf)
     }
 }
 
@@ -3293,10 +3325,14 @@ public struct UpdateMaintenanceRule: Equatable, Hashable {
     public var notes: String?
     public var notificationsEnabled: Bool
     public var countdownDisplay: CountdownDisplay
+    public var calendarIntervalValue: Int64?
+    public var calendarIntervalUnit: CalendarIntervalUnit?
+    public var calendarAnchorDate: String?
+    public var reminderLeadDays: Int64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool, countdownDisplay: CountdownDisplay) {
+    public init(name: String, intervalOdometer: Int64?, intervalDays: Int64?, lastCompletedDate: String?, lastCompletedOdometer: Int64?, notes: String?, notificationsEnabled: Bool, countdownDisplay: CountdownDisplay, calendarIntervalValue: Int64? = nil, calendarIntervalUnit: CalendarIntervalUnit? = nil, calendarAnchorDate: String? = nil, reminderLeadDays: Int64? = nil) {
         self.name = name
         self.intervalOdometer = intervalOdometer
         self.intervalDays = intervalDays
@@ -3305,6 +3341,10 @@ public struct UpdateMaintenanceRule: Equatable, Hashable {
         self.notes = notes
         self.notificationsEnabled = notificationsEnabled
         self.countdownDisplay = countdownDisplay
+        self.calendarIntervalValue = calendarIntervalValue
+        self.calendarIntervalUnit = calendarIntervalUnit
+        self.calendarAnchorDate = calendarAnchorDate
+        self.reminderLeadDays = reminderLeadDays
     }
 
     
@@ -3330,7 +3370,11 @@ public struct FfiConverterTypeUpdateMaintenanceRule: FfiConverterRustBuffer {
                 lastCompletedOdometer: FfiConverterOptionInt64.read(from: &buf), 
                 notes: FfiConverterOptionString.read(from: &buf), 
                 notificationsEnabled: FfiConverterBool.read(from: &buf), 
-                countdownDisplay: FfiConverterTypeCountdownDisplay.read(from: &buf)
+                countdownDisplay: FfiConverterTypeCountdownDisplay.read(from: &buf), 
+                calendarIntervalValue: FfiConverterOptionInt64.read(from: &buf), 
+                calendarIntervalUnit: FfiConverterOptionTypeCalendarIntervalUnit.read(from: &buf), 
+                calendarAnchorDate: FfiConverterOptionString.read(from: &buf), 
+                reminderLeadDays: FfiConverterOptionInt64.read(from: &buf)
         )
     }
 
@@ -3343,6 +3387,10 @@ public struct FfiConverterTypeUpdateMaintenanceRule: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.notes, into: &buf)
         FfiConverterBool.write(value.notificationsEnabled, into: &buf)
         FfiConverterTypeCountdownDisplay.write(value.countdownDisplay, into: &buf)
+        FfiConverterOptionInt64.write(value.calendarIntervalValue, into: &buf)
+        FfiConverterOptionTypeCalendarIntervalUnit.write(value.calendarIntervalUnit, into: &buf)
+        FfiConverterOptionString.write(value.calendarAnchorDate, into: &buf)
+        FfiConverterOptionInt64.write(value.reminderLeadDays, into: &buf)
     }
 }
 
@@ -3812,6 +3860,86 @@ public func FfiConverterTypeVehicleDashboardSnapshot_lift(_ buf: RustBuffer) thr
 @Sendable public func FfiConverterTypeVehicleDashboardSnapshot_lower(_ value: VehicleDashboardSnapshot) -> RustBuffer {
     return FfiConverterTypeVehicleDashboardSnapshot.lower(value)
 }
+
+
+
+public enum CalendarIntervalUnit: Equatable, Hashable {
+    
+    case days
+    case weeks
+    case months
+    case years
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CalendarIntervalUnit: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCalendarIntervalUnit: FfiConverterRustBuffer {
+    typealias SwiftType = CalendarIntervalUnit
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CalendarIntervalUnit {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .days
+        
+        case 2: return .weeks
+        
+        case 3: return .months
+        
+        case 4: return .years
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CalendarIntervalUnit, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .days:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .weeks:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .months:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .years:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCalendarIntervalUnit_lift(_ buf: RustBuffer) throws -> CalendarIntervalUnit {
+    return try FfiConverterTypeCalendarIntervalUnit.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCalendarIntervalUnit_lower(_ value: CalendarIntervalUnit) -> RustBuffer {
+    return FfiConverterTypeCalendarIntervalUnit.lower(value)
+}
+
 
 
 
@@ -4482,6 +4610,30 @@ fileprivate struct FfiConverterOptionTypeVehicleDashboardSnapshot: FfiConverterR
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeCalendarIntervalUnit: FfiConverterRustBuffer {
+    typealias SwiftType = CalendarIntervalUnit?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCalendarIntervalUnit.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCalendarIntervalUnit.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeImportKind: FfiConverterRustBuffer {
     typealias SwiftType = ImportKind?
 
@@ -4500,6 +4652,31 @@ fileprivate struct FfiConverterOptionTypeImportKind: FfiConverterRustBuffer {
         case 1: return try FfiConverterTypeImportKind.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]
+
+    public static func write(_ value: [String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterString.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [String]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
     }
 }
 
@@ -4752,6 +4929,17 @@ fileprivate struct FfiConverterSequenceTypeVehicle: FfiConverterRustBuffer {
         return seq
     }
 }
+public func advanceCalendarAnchorOnCompletion(anchorDate: String, value: Int64, unit: CalendarIntervalUnit, completedDate: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_opendiff_ffi_fn_func_advance_calendar_anchor_on_completion(
+        FfiConverterString.lower(anchorDate),
+        FfiConverterInt64.lower(value),
+        FfiConverterTypeCalendarIntervalUnit_lower(unit),
+        FfiConverterString.lower(completedDate),uniffiCallStatus
+    )
+})
+}
 public func currentSchemaVersion() -> UInt32  {
     return try!  FfiConverterUInt32.lift(try! rustCall() {
         uniffiCallStatus in
@@ -4763,6 +4951,15 @@ public func defaultDueThresholds() -> DueThresholds  {
     return try!  FfiConverterTypeDueThresholds_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_opendiff_ffi_fn_func_default_due_thresholds(uniffiCallStatus
+    )
+})
+}
+public func effectiveReminderLeadDays(rule: MaintenanceRule, defaultLeadDays: Int64)throws  -> Int64?  {
+    return try  FfiConverterOptionInt64.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_opendiff_ffi_fn_func_effective_reminder_lead_days(
+        FfiConverterTypeMaintenanceRule_lower(rule),
+        FfiConverterInt64.lower(defaultLeadDays),uniffiCallStatus
     )
 })
 }
@@ -4791,6 +4988,17 @@ public func parseFuelReceiptBlocks(blocks: [OcrTextBlock]) -> ParsedFuelReceipt 
     )
 })
 }
+public func previewCalendarOccurrences(anchorDate: String, value: Int64, unit: CalendarIntervalUnit, count: UInt32)throws  -> [String]  {
+    return try  FfiConverterSequenceString.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_opendiff_ffi_fn_func_preview_calendar_occurrences(
+        FfiConverterString.lower(anchorDate),
+        FfiConverterInt64.lower(value),
+        FfiConverterTypeCalendarIntervalUnit_lower(unit),
+        FfiConverterUInt32.lower(count),uniffiCallStatus
+    )
+})
+}
 public func todayIsoDate() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
@@ -4814,10 +5022,16 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_opendiff_ffi_checksum_func_advance_calendar_anchor_on_completion() != 53141) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_opendiff_ffi_checksum_func_current_schema_version() != 14907) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_opendiff_ffi_checksum_func_default_due_thresholds() != 17690) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_opendiff_ffi_checksum_func_effective_reminder_lead_days() != 30908) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_opendiff_ffi_checksum_func_effective_unit_price_milliunits() != 56656) {
@@ -4827,6 +5041,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_opendiff_ffi_checksum_func_parse_fuel_receipt_blocks() != 54403) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_opendiff_ffi_checksum_func_preview_calendar_occurrences() != 19253) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_opendiff_ffi_checksum_func_today_iso_date() != 33911) {

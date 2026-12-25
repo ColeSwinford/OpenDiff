@@ -379,7 +379,7 @@ final class OpenDiffKitTests: XCTestCase {
     }
 
     func testTypedFfiErrorsAndTopLevelHelpers() throws {
-        XCTAssertEqual(currentSchemaVersion(), 8)
+        XCTAssertEqual(currentSchemaVersion(), 9)
         XCTAssertEqual(defaultDueThresholds(), DueThresholds(odometerUnits: 500, days: 14))
         XCTAssertEqual(todayIsoDate().count, 10)
 

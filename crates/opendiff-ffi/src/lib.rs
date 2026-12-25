@@ -460,6 +460,36 @@ impl From<core::CountdownDisplay> for CountdownDisplay {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CalendarIntervalUnit {
+    Days,
+    Weeks,
+    Months,
+    Years,
+}
+
+impl From<core::CalendarIntervalUnit> for CalendarIntervalUnit {
+    fn from(value: core::CalendarIntervalUnit) -> Self {
+        match value {
+            core::CalendarIntervalUnit::Days => Self::Days,
+            core::CalendarIntervalUnit::Weeks => Self::Weeks,
+            core::CalendarIntervalUnit::Months => Self::Months,
+            core::CalendarIntervalUnit::Years => Self::Years,
+        }
+    }
+}
+
+impl From<CalendarIntervalUnit> for core::CalendarIntervalUnit {
+    fn from(value: CalendarIntervalUnit) -> Self {
+        match value {
+            CalendarIntervalUnit::Days => Self::Days,
+            CalendarIntervalUnit::Weeks => Self::Weeks,
+            CalendarIntervalUnit::Months => Self::Months,
+            CalendarIntervalUnit::Years => Self::Years,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MaintenanceRule {
     pub id: i64,
@@ -472,6 +502,14 @@ pub struct MaintenanceRule {
     pub notes: Option<String>,
     pub notifications_enabled: bool,
     pub countdown_display: CountdownDisplay,
+    #[uniffi(default = None)]
+    pub calendar_interval_value: Option<i64>,
+    #[uniffi(default = None)]
+    pub calendar_interval_unit: Option<CalendarIntervalUnit>,
+    #[uniffi(default = None)]
+    pub calendar_anchor_date: Option<String>,
+    #[uniffi(default = None)]
+    pub reminder_lead_days: Option<i64>,
 }
 
 impl From<core::MaintenanceRule> for MaintenanceRule {
@@ -487,6 +525,31 @@ impl From<core::MaintenanceRule> for MaintenanceRule {
             notes: r.notes,
             notifications_enabled: r.notifications_enabled,
             countdown_display: r.countdown_display.into(),
+            calendar_interval_value: r.calendar_interval_value,
+            calendar_interval_unit: r.calendar_interval_unit.map(Into::into),
+            calendar_anchor_date: r.calendar_anchor_date,
+            reminder_lead_days: r.reminder_lead_days,
+        }
+    }
+}
+
+impl From<MaintenanceRule> for core::MaintenanceRule {
+    fn from(r: MaintenanceRule) -> Self {
+        Self {
+            id: r.id,
+            vehicle_id: r.vehicle_id,
+            name: r.name,
+            interval_odometer: r.interval_odometer,
+            interval_days: r.interval_days,
+            last_completed_date: r.last_completed_date,
+            last_completed_odometer: r.last_completed_odometer,
+            notes: r.notes,
+            notifications_enabled: r.notifications_enabled,
+            countdown_display: r.countdown_display.into(),
+            calendar_interval_value: r.calendar_interval_value,
+            calendar_interval_unit: r.calendar_interval_unit.map(Into::into),
+            calendar_anchor_date: r.calendar_anchor_date,
+            reminder_lead_days: r.reminder_lead_days,
         }
     }
 }
@@ -502,6 +565,14 @@ pub struct NewMaintenanceRule {
     pub notes: Option<String>,
     pub notifications_enabled: bool,
     pub countdown_display: CountdownDisplay,
+    #[uniffi(default = None)]
+    pub calendar_interval_value: Option<i64>,
+    #[uniffi(default = None)]
+    pub calendar_interval_unit: Option<CalendarIntervalUnit>,
+    #[uniffi(default = None)]
+    pub calendar_anchor_date: Option<String>,
+    #[uniffi(default = None)]
+    pub reminder_lead_days: Option<i64>,
 }
 
 impl From<NewMaintenanceRule> for core::NewMaintenanceRule {
@@ -516,6 +587,10 @@ impl From<NewMaintenanceRule> for core::NewMaintenanceRule {
             notes: r.notes,
             notifications_enabled: r.notifications_enabled,
             countdown_display: r.countdown_display.into(),
+            calendar_interval_value: r.calendar_interval_value,
+            calendar_interval_unit: r.calendar_interval_unit.map(Into::into),
+            calendar_anchor_date: r.calendar_anchor_date,
+            reminder_lead_days: r.reminder_lead_days,
         }
     }
 }
@@ -530,6 +605,14 @@ pub struct UpdateMaintenanceRule {
     pub notes: Option<String>,
     pub notifications_enabled: bool,
     pub countdown_display: CountdownDisplay,
+    #[uniffi(default = None)]
+    pub calendar_interval_value: Option<i64>,
+    #[uniffi(default = None)]
+    pub calendar_interval_unit: Option<CalendarIntervalUnit>,
+    #[uniffi(default = None)]
+    pub calendar_anchor_date: Option<String>,
+    #[uniffi(default = None)]
+    pub reminder_lead_days: Option<i64>,
 }
 
 impl From<UpdateMaintenanceRule> for core::UpdateMaintenanceRule {
@@ -543,6 +626,10 @@ impl From<UpdateMaintenanceRule> for core::UpdateMaintenanceRule {
             notes: r.notes,
             notifications_enabled: r.notifications_enabled,
             countdown_display: r.countdown_display.into(),
+            calendar_interval_value: r.calendar_interval_value,
+            calendar_interval_unit: r.calendar_interval_unit.map(Into::into),
+            calendar_anchor_date: r.calendar_anchor_date,
+            reminder_lead_days: r.reminder_lead_days,
         }
     }
 }
@@ -1044,6 +1131,48 @@ pub fn effective_unit_price_milliunits(
     volume_milliunits: i64,
 ) -> Option<i64> {
     core::effective_unit_price_milliunits(total_cost_cents, volume_milliunits)
+}
+
+#[uniffi::export]
+pub fn preview_calendar_occurrences(
+    anchor_date: String,
+    value: i64,
+    unit: CalendarIntervalUnit,
+    count: u32,
+) -> Result<Vec<String>, FfiError> {
+    Ok(core::preview_calendar_occurrences(
+        &anchor_date,
+        value,
+        unit.into(),
+        count,
+    )?)
+}
+
+#[uniffi::export]
+pub fn advance_calendar_anchor_on_completion(
+    anchor_date: String,
+    value: i64,
+    unit: CalendarIntervalUnit,
+    completed_date: String,
+) -> Result<String, FfiError> {
+    Ok(core::advance_calendar_anchor_on_completion(
+        &anchor_date,
+        value,
+        unit.into(),
+        &completed_date,
+    )?)
+}
+
+#[uniffi::export]
+pub fn effective_reminder_lead_days(
+    rule: MaintenanceRule,
+    default_lead_days: i64,
+) -> Result<Option<i64>, FfiError> {
+    let core_rule: core::MaintenanceRule = rule.into();
+    Ok(core::effective_reminder_lead_days(
+        &core_rule,
+        default_lead_days,
+    )?)
 }
 
 #[derive(Debug, uniffi::Object)]
@@ -1726,6 +1855,10 @@ mod tests {
                     notes: None,
                     notifications_enabled: true,
                     countdown_display: CountdownDisplay::Miles,
+                    calendar_interval_value: None,
+                    calendar_interval_unit: None,
+                    calendar_anchor_date: None,
+                    reminder_lead_days: None,
                 })
                 .expect("create rule");
             assert!(rule.notifications_enabled);
@@ -1742,6 +1875,10 @@ mod tests {
                         notes: Some("Every 5k".to_owned()),
                         notifications_enabled: false,
                         countdown_display: CountdownDisplay::Days,
+                        calendar_interval_value: None,
+                        calendar_interval_unit: None,
+                        calendar_anchor_date: None,
+                        reminder_lead_days: None,
                     },
                 )
                 .expect("update rule");
@@ -1926,7 +2063,7 @@ mod tests {
 
     #[test]
     fn ffi_propagates_typed_errors_and_handles_lock_poisoning() {
-        assert_eq!(current_schema_version(), 8);
+        assert_eq!(current_schema_version(), 9);
         assert_eq!(
             default_due_thresholds(),
             DueThresholds {
@@ -2390,6 +2527,10 @@ mod tests {
             notes: None,
             notifications_enabled: true,
             countdown_display: CountdownDisplay::Days,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         })
         .expect("rule");
         db.create_modification(NewModification {
@@ -2465,5 +2606,69 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[test]
+    fn ffi_calendar_recurrence_and_lead_time_helpers_roundtrip() {
+        let db = OpenDiffDatabase::open_in_memory().expect("open in memory");
+        let car = db
+            .create_vehicle(NewVehicle {
+                year: Some(2024),
+                make: "Mazda".to_owned(),
+                model: "MX-5".to_owned(),
+                license_plate: None,
+                vin: None,
+                notes: None,
+                icon: "convertible".to_owned(),
+                color_hex: "#DC2626".to_owned(),
+            })
+            .expect("create car");
+
+        let rule = db
+            .create_maintenance_rule(NewMaintenanceRule {
+                vehicle_id: car.id,
+                name: "Biweekly Wash".to_owned(),
+                interval_odometer: None,
+                interval_days: None,
+                last_completed_date: None,
+                last_completed_odometer: None,
+                notes: None,
+                notifications_enabled: true,
+                countdown_display: CountdownDisplay::Days,
+                calendar_interval_value: Some(2),
+                calendar_interval_unit: Some(CalendarIntervalUnit::Weeks),
+                calendar_anchor_date: Some("2026-05-04".to_owned()),
+                reminder_lead_days: Some(3),
+            })
+            .expect("create calendar rule");
+
+        assert_eq!(rule.calendar_interval_value, Some(2));
+        assert_eq!(
+            rule.calendar_interval_unit,
+            Some(CalendarIntervalUnit::Weeks)
+        );
+        assert_eq!(rule.calendar_anchor_date.as_deref(), Some("2026-05-04"));
+        assert_eq!(rule.reminder_lead_days, Some(3));
+
+        let preview = preview_calendar_occurrences(
+            "2026-05-04".to_owned(),
+            2,
+            CalendarIntervalUnit::Weeks,
+            2,
+        )
+        .expect("preview");
+        assert_eq!(preview, vec!["2026-05-04", "2026-05-18"]);
+
+        let advanced = advance_calendar_anchor_on_completion(
+            "2026-05-04".to_owned(),
+            2,
+            CalendarIntervalUnit::Weeks,
+            "2026-05-20".to_owned(),
+        )
+        .expect("advance");
+        assert_eq!(advanced, "2026-06-01");
+
+        let lead = effective_reminder_lead_days(rule, 14).expect("effective lead");
+        assert_eq!(lead, Some(3));
     }
 }

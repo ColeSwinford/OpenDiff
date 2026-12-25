@@ -545,6 +545,20 @@ public actor OpenDiffBackgroundWorker {
             )
         )
 
+        let advancedCalendarAnchor: String?
+        if let calValue = rule.calendarIntervalValue,
+           let calUnit = rule.calendarIntervalUnit,
+           let calAnchor = rule.calendarAnchorDate {
+            advancedCalendarAnchor = try advanceCalendarAnchorOnCompletion(
+                anchorDate: calAnchor,
+                value: calValue,
+                unit: calUnit,
+                completedDate: date
+            )
+        } else {
+            advancedCalendarAnchor = nil
+        }
+
         _ = try client.database.updateMaintenanceRule(
             id: rule.id,
             input: UpdateMaintenanceRule(
@@ -555,7 +569,11 @@ public actor OpenDiffBackgroundWorker {
                 lastCompletedOdometer: odometer,
                 notes: rule.notes,
                 notificationsEnabled: rule.notificationsEnabled,
-                countdownDisplay: rule.countdownDisplay
+                countdownDisplay: rule.countdownDisplay,
+                calendarIntervalValue: rule.calendarIntervalValue,
+                calendarIntervalUnit: rule.calendarIntervalUnit,
+                calendarAnchorDate: advancedCalendarAnchor,
+                reminderLeadDays: rule.reminderLeadDays
             )
         )
 

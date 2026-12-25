@@ -1285,8 +1285,8 @@ final class OpenDiffClientTests: XCTestCase {
     func testOptionalFuelOdometerAndBezelDollarOcrOverFfi() throws {
         let refDate = "2026-04-15"
         let client = try OpenDiffClient.openInMemory(referenceDate: refDate)
-        XCTAssertEqual(currentSchemaVersion(), 8)
-        XCTAssertEqual(client.pragmaStatus?.userVersion, 8)
+        XCTAssertEqual(currentSchemaVersion(), 9)
+        XCTAssertEqual(client.pragmaStatus?.userVersion, 9)
 
         let car = try client.createVehicle(
             NewVehicle(
@@ -1496,7 +1496,7 @@ final class OpenDiffClientTests: XCTestCase {
         let initial = try await worker.loadBootstrapPayload(referenceDate: refDate)
         XCTAssertTrue(initial.snapshot.vehicles.isEmpty)
         XCTAssertNil(initial.snapshot.activeSnapshot)
-        XCTAssertEqual(initial.pragmaStatus?.userVersion, 8)
+        XCTAssertEqual(initial.pragmaStatus?.userVersion, 9)
 
         let setup = try await worker.createVehicleWithOnboardingSetup(
             NewVehicle(
@@ -2866,5 +2866,102 @@ final class OpenDiffClientTests: XCTestCase {
             referenceDate: refDate
         )
         XCTAssertEqual(restoreNil.payload.snapshot.activeSnapshot?.vehicle.id, v1.id)
+    }
+
+    func testCalendarRecurrenceRulePreparedRowCompletionAndLeadTime() async throws {
+        let refDate = "2026-05-01"
+        let worker = try await OpenDiffBackgroundWorker.openInMemory(referenceDate: refDate)
+
+        let vehicle = try await worker.createVehicle(
+            NewVehicle(
+                year: 2024,
+                make: "Mazda",
+                model: "MX-5",
+                licensePlate: nil,
+                vin: nil,
+                notes: nil,
+                icon: "convertible",
+                colorHex: "#DC2626"
+            ),
+            initialOdometer: 12_000,
+            includeEvaluations: false,
+            referenceDate: refDate
+        ).value
+
+        let biweeklyResult = try await worker.createMaintenanceRule(
+            NewMaintenanceRule(
+                vehicleId: vehicle.id,
+                name: "Biweekly Wash",
+                intervalOdometer: nil,
+                intervalDays: nil,
+                lastCompletedDate: nil,
+                lastCompletedOdometer: nil,
+                notes: nil,
+                notificationsEnabled: true,
+                countdownDisplay: .days,
+                calendarIntervalValue: 2,
+                calendarIntervalUnit: .weeks,
+                calendarAnchorDate: "2026-05-04",
+                reminderLeadDays: 3
+            ),
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+
+        let biweeklyRow = try XCTUnwrap(
+            biweeklyResult.preparedVehicleState?.maintenanceRows.first(where: { $0.id == biweeklyResult.value.id })
+        )
+        XCTAssertEqual(biweeklyRow.status, .dueSoon)
+        XCTAssertEqual(biweeklyRow.daysCountdownText, "3d left")
+        XCTAssertEqual(biweeklyRow.scheduleSummaryText, "Every 2 weeks")
+        XCTAssertEqual(biweeklyRow.dueDateText, "Due May 4, 2026 · Every 2 weeks")
+        XCTAssertEqual(biweeklyRow.reminderLeadDays, 3)
+
+        let yearlyResult = try await worker.createMaintenanceRule(
+            NewMaintenanceRule(
+                vehicleId: vehicle.id,
+                name: "Annual Registration",
+                intervalOdometer: nil,
+                intervalDays: nil,
+                lastCompletedDate: nil,
+                lastCompletedOdometer: nil,
+                notes: nil,
+                notificationsEnabled: true,
+                countdownDisplay: .days,
+                calendarIntervalValue: 1,
+                calendarIntervalUnit: .years,
+                calendarAnchorDate: "2027-01-01",
+                reminderLeadDays: 30
+            ),
+            includeEvaluations: false,
+            referenceDate: refDate
+        )
+        let yearlyRow = try XCTUnwrap(
+            yearlyResult.preparedVehicleState?.maintenanceRows.first(where: { $0.id == yearlyResult.value.id })
+        )
+        XCTAssertEqual(yearlyRow.scheduleSummaryText, "Yearly on Jan 1")
+        XCTAssertEqual(yearlyRow.dueDateText, "Due Jan 1, 2027 · Yearly")
+        XCTAssertEqual(yearlyRow.reminderLeadDays, 30)
+
+        // Late completion of biweekly Monday rule on Wednesday 2026-05-20 snaps to Monday 2026-06-01
+        let completed = try await worker.completeMaintenanceRule(
+            biweeklyResult.value,
+            date: "2026-05-20",
+            odometer: 12_450,
+            costCents: 0,
+            notes: "Hand wash",
+            includeEvaluations: false,
+            referenceDate: "2026-05-20"
+        )
+        let updatedEval = try XCTUnwrap(
+            completed.snapshot.activeSnapshot?.maintenanceStatuses.first(where: { $0.rule.id == biweeklyResult.value.id })
+        )
+        XCTAssertEqual(updatedEval.rule.calendarAnchorDate, "2026-06-01")
+        XCTAssertEqual(updatedEval.rule.calendarIntervalValue, 2)
+        XCTAssertEqual(updatedEval.rule.calendarIntervalUnit, .weeks)
+        XCTAssertEqual(updatedEval.rule.reminderLeadDays, 3)
+        XCTAssertEqual(updatedEval.dueDate, "2026-06-01")
+        XCTAssertEqual(updatedEval.daysRemaining, 12)
+        XCTAssertEqual(updatedEval.status, .ok)
     }
 }

@@ -2,6 +2,16 @@ import Foundation
 
 public typealias MaintenanceStatus = MaintenanceEvaluation
 
+public extension MaintenanceRule {
+    var hasCalendarSchedule: Bool {
+        calendarIntervalValue != nil && calendarIntervalUnit != nil && calendarAnchorDate != nil
+    }
+}
+
+public extension CalendarIntervalUnit {
+    static let allCases: [CalendarIntervalUnit] = [.days, .weeks, .months, .years]
+}
+
 public struct MaintenanceCountdownMetrics: Equatable, Sendable {
     public let odometerRemaining: Int64?
     public let daysRemaining: Int64?
@@ -129,6 +139,152 @@ public enum Formatting {
         case .days:
             return "Days"
         }
+    }
+
+    public static let allowedReminderLeadDays: [Int64] = [0, 1, 3, 7, 14, 30]
+
+    public static func calendarUnitTitle(_ unit: CalendarIntervalUnit, plural: Bool = true) -> String {
+        switch (unit, plural) {
+        case (.days, true):
+            return "Days"
+        case (.days, false):
+            return "Day"
+        case (.weeks, true):
+            return "Weeks"
+        case (.weeks, false):
+            return "Week"
+        case (.months, true):
+            return "Months"
+        case (.months, false):
+            return "Month"
+        case (.years, true):
+            return "Years"
+        case (.years, false):
+            return "Year"
+        }
+    }
+
+    public static func approximateCalendarIntervalDays(
+        value: Int64,
+        unit: CalendarIntervalUnit
+    ) -> Int64 {
+        let clampedValue = max(1, value)
+        switch unit {
+        case .days:
+            return clampedValue
+        case .weeks:
+            return clampedValue.multipliedReportingOverflow(by: 7).partialValue
+        case .months:
+            return clampedValue.multipliedReportingOverflow(by: 30).partialValue
+        case .years:
+            return clampedValue.multipliedReportingOverflow(by: 365).partialValue
+        }
+    }
+
+    public static func defaultReminderLeadDays(forApproximateIntervalDays days: Int64?) -> Int64 {
+        guard let days else {
+            return 14
+        }
+        if days <= 1 {
+            return 0
+        }
+        if days <= 14 {
+            return 1
+        }
+        return 14
+    }
+
+    public static func reminderLeadDaysTitle(_ leadDays: Int64) -> String {
+        switch leadDays {
+        case 0:
+            return "On due date"
+        case 1:
+            return "1 day before"
+        case 3:
+            return "3 days before"
+        case 7:
+            return "1 week before"
+        case 14:
+            return "2 weeks before"
+        case 30:
+            return "1 month before"
+        default:
+            return "\(leadDays) days before"
+        }
+    }
+
+    public static func reminderLeadDaysFooterPhrase(_ leadDays: Int64) -> String {
+        switch leadDays {
+        case 0:
+            return "on date-based due dates"
+        case 1:
+            return "1 day before date-based due dates"
+        case 3:
+            return "3 days before date-based due dates"
+        case 7:
+            return "1 week before date-based due dates"
+        case 14:
+            return "14 days before date-based due dates"
+        case 30:
+            return "1 month before date-based due dates"
+        default:
+            return "\(leadDays) days before date-based due dates"
+        }
+    }
+
+    public static func calendarCadenceShortLabel(
+        value: Int64,
+        unit: CalendarIntervalUnit
+    ) -> String {
+        switch (value, unit) {
+        case (1, .days):
+            return "Daily"
+        case (1, .weeks):
+            return "Weekly"
+        case (1, .months):
+            return "Monthly"
+        case (1, .years):
+            return "Yearly"
+        case (let n, .days):
+            return "Every \(n) days"
+        case (let n, .weeks):
+            return "Every \(n) weeks"
+        case (let n, .months):
+            return "Every \(n) months"
+        case (let n, .years):
+            return "Every \(n) years"
+        }
+    }
+
+    public static func calendarScheduleSummary(
+        value: Int64,
+        unit: CalendarIntervalUnit,
+        anchorDate: String
+    ) -> String {
+        if value == 1 && unit == .years {
+            return "Yearly on \(shortDateLabel(fromIsoDate: anchorDate))"
+        }
+        return calendarCadenceShortLabel(value: value, unit: unit)
+    }
+
+    public static func calendarSchedulePreview(
+        anchorDate: String,
+        value: Int64,
+        unit: CalendarIntervalUnit
+    ) -> String? {
+        guard value > 0,
+              let occurrences = try? previewCalendarOccurrences(
+                  anchorDate: anchorDate,
+                  value: value,
+                  unit: unit,
+                  count: 2
+              ),
+              occurrences.count >= 2 else {
+            return nil
+        }
+        let first = shortDisplayDate(fromIsoDate: occurrences[0])
+        let second = shortDisplayDate(fromIsoDate: occurrences[1])
+        return "Next: \(first) · Then \(second)"
     }
 
     /// Resolves which countdown metrics should be displayed for a `MaintenanceStatus`,

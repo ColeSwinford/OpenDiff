@@ -373,6 +373,10 @@ fn execute_command(
                 notes: None,
                 notifications_enabled: true,
                 countdown_display: CountdownDisplay::Both,
+                calendar_interval_value: None,
+                calendar_interval_unit: None,
+                calendar_anchor_date: None,
+                reminder_lead_days: None,
             })?;
             let modification = db.create_modification(&NewModification {
                 vehicle_id: car.id,
@@ -1702,6 +1706,10 @@ fn parse_rule_command(args: &[&str]) -> Result<Command, CliError> {
                 notes,
                 notifications_enabled,
                 countdown_display,
+                calendar_interval_value: None,
+                calendar_interval_unit: None,
+                calendar_anchor_date: None,
+                reminder_lead_days: None,
             }))
         }
         other => Err(CliError::Usage(format!(
@@ -2299,7 +2307,7 @@ mod tests {
         out.clear();
         execute_command(&mut db, ":memory:", Command::Status, &mut out).expect("status");
         let status_text = String::from_utf8(out.clone()).expect("utf8");
-        assert!(status_text.contains("Schema Version:    8"));
+        assert!(status_text.contains("Schema Version:    9"));
         let fuel_no_odom = parse_args(&s(&[
             "fuel",
             "add",
@@ -2506,7 +2514,7 @@ mod tests {
         run_cli(&s(&["--db", &db_str, "status"]), &mut out).expect("cli status");
         let status_text = String::from_utf8(out.clone()).expect("utf8");
         assert!(status_text.contains("Journal Mode:      delete"));
-        assert!(status_text.contains("Schema Version:    8"));
+        assert!(status_text.contains("Schema Version:    9"));
         assert!(status_text.contains("Vehicles:          2"));
         assert!(status_text.contains("Service Records:   2"));
         assert!(status_text.contains("Modifications:     1"));

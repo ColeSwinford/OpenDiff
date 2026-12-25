@@ -27,17 +27,19 @@ pub use import::{
 };
 pub use maintenance::{
     DEFAULT_DUE_SOON_DAYS, DEFAULT_DUE_SOON_ODOMETER, DueStatus, DueThresholds,
-    MaintenanceEvaluation, MaintenanceStatus, derive_current_odometer, evaluate_maintenance_rule,
-    evaluate_maintenance_rule_with_thresholds, today_iso_date,
+    MaintenanceEvaluation, MaintenanceStatus, add_calendar_interval_steps,
+    advance_calendar_anchor_on_completion, derive_current_odometer, effective_reminder_lead_days,
+    evaluate_maintenance_rule, evaluate_maintenance_rule_with_thresholds,
+    preview_calendar_occurrences, today_iso_date,
 };
 pub use models::{
-    AppBootstrapSnapshot, BuildCategoryCost, BuildCostSummary, CountdownDisplay,
-    DEFAULT_VEHICLE_COLOR_HEX, DEFAULT_VEHICLE_ICON, FuelEntry, MaintenanceRule, Modification,
-    NewFuelEntry, NewLinkedMaintenanceRule, NewMaintenanceRule, NewModification, NewOdometerEntry,
-    NewServiceRecord, NewVehicle, OcrTextBlock, OdometerEntry, ParsedFuelReceipt, ServiceKind,
-    ServiceRecord, UpdateFuelEntry, UpdateMaintenanceRule, UpdateModification, UpdateOdometerEntry,
-    UpdateServiceRecord, UpdateVehicle, Vehicle, VehicleDashboardSnapshot, normalize_color_hex,
-    validate_iso_date,
+    ALLOWED_REMINDER_LEAD_DAYS, AppBootstrapSnapshot, BuildCategoryCost, BuildCostSummary,
+    CalendarIntervalUnit, CountdownDisplay, DEFAULT_VEHICLE_COLOR_HEX, DEFAULT_VEHICLE_ICON,
+    FuelEntry, MaintenanceRule, Modification, NewFuelEntry, NewLinkedMaintenanceRule,
+    NewMaintenanceRule, NewModification, NewOdometerEntry, NewServiceRecord, NewVehicle,
+    OcrTextBlock, OdometerEntry, ParsedFuelReceipt, ServiceKind, ServiceRecord, UpdateFuelEntry,
+    UpdateMaintenanceRule, UpdateModification, UpdateOdometerEntry, UpdateServiceRecord,
+    UpdateVehicle, Vehicle, VehicleDashboardSnapshot, normalize_color_hex, validate_iso_date,
 };
 pub use ocr::{
     effective_unit_price_milliunits, parse_fuel_receipt, parse_fuel_receipt_blocks,

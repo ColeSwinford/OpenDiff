@@ -18,6 +18,8 @@ public struct PreparedMaintenanceRow: Equatable, Sendable, Identifiable {
     public let combinedCountdownText: String?
     public let dueOdometerText: String?
     public let dueDateText: String?
+    public let scheduleSummaryText: String?
+    public let reminderLeadDays: Int64?
     public let notes: String?
     public let isAwaitingOdometer: Bool
 
@@ -79,11 +81,37 @@ public struct PreparedMaintenanceRow: Equatable, Sendable, Identifiable {
         self.daysIsOverdue = daysOverdue
         self.combinedCountdownText = combined
         self.dueOdometerText = evaluation.dueOdometer.map { "Due at \(Formatting.odometer($0))" }
-        self.dueDateText = evaluation.dueDate.map { "Due \(Formatting.shortDisplayDate(fromIsoDate: $0))" }
+        let calSummary: String?
+        let calShortLabel: String?
+        if let calValue = evaluation.rule.calendarIntervalValue,
+           let calUnit = evaluation.rule.calendarIntervalUnit,
+           let calAnchor = evaluation.rule.calendarAnchorDate {
+            calSummary = Formatting.calendarScheduleSummary(
+                value: calValue,
+                unit: calUnit,
+                anchorDate: calAnchor
+            )
+            calShortLabel = Formatting.calendarCadenceShortLabel(
+                value: calValue,
+                unit: calUnit
+            )
+        } else {
+            calSummary = nil
+            calShortLabel = nil
+        }
+        self.scheduleSummaryText = calSummary
+        self.reminderLeadDays = evaluation.rule.reminderLeadDays
+        self.dueDateText = evaluation.dueDate.map { dueIso in
+            let formattedDue = Formatting.shortDisplayDate(fromIsoDate: dueIso)
+            if let calShortLabel {
+                return "Due \(formattedDue) · \(calShortLabel)"
+            }
+            return "Due \(formattedDue)"
+        }
         self.notes = evaluation.rule.notes.flatMap { $0.isEmpty ? nil : $0 }
         let hasMileageInterval = evaluation.rule.intervalOdometer != nil
-        let hasDaysInterval = evaluation.rule.intervalDays != nil
-        let expectsMileageDisplay = !hasDaysInterval
+        let hasTimeInterval = evaluation.rule.intervalDays != nil || evaluation.rule.hasCalendarSchedule
+        let expectsMileageDisplay = !hasTimeInterval
             || evaluation.rule.countdownDisplay == .both
             || evaluation.rule.countdownDisplay == .miles
         self.isAwaitingOdometer = !vehicleHasOdometer

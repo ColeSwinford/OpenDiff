@@ -519,6 +519,11 @@ RustBuffer uniffi_opendiff_ffi_fn_method_opendiffdatabase_update_service_record(
 RustBuffer uniffi_opendiff_ffi_fn_method_opendiffdatabase_update_vehicle(uint64_t ptr, int64_t id, RustBuffer input, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_ADVANCE_CALENDAR_ANCHOR_ON_COMPLETION
+#define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_ADVANCE_CALENDAR_ANCHOR_ON_COMPLETION
+RustBuffer uniffi_opendiff_ffi_fn_func_advance_calendar_anchor_on_completion(RustBuffer anchor_date, int64_t value, RustBuffer unit, RustBuffer completed_date, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_CURRENT_SCHEMA_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_CURRENT_SCHEMA_VERSION
 uint32_t uniffi_opendiff_ffi_fn_func_current_schema_version(RustCallStatus *_Nonnull out_status
@@ -529,6 +534,11 @@ uint32_t uniffi_opendiff_ffi_fn_func_current_schema_version(RustCallStatus *_Non
 #define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_DEFAULT_DUE_THRESHOLDS
 RustBuffer uniffi_opendiff_ffi_fn_func_default_due_thresholds(RustCallStatus *_Nonnull out_status
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_EFFECTIVE_REMINDER_LEAD_DAYS
+#define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_EFFECTIVE_REMINDER_LEAD_DAYS
+RustBuffer uniffi_opendiff_ffi_fn_func_effective_reminder_lead_days(RustBuffer rule, int64_t default_lead_days, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_EFFECTIVE_UNIT_PRICE_MILLIUNITS
@@ -544,6 +554,11 @@ RustBuffer uniffi_opendiff_ffi_fn_func_parse_fuel_receipt(RustBuffer raw_text, R
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_PARSE_FUEL_RECEIPT_BLOCKS
 #define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_PARSE_FUEL_RECEIPT_BLOCKS
 RustBuffer uniffi_opendiff_ffi_fn_func_parse_fuel_receipt_blocks(RustBuffer blocks, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_PREVIEW_CALENDAR_OCCURRENCES
+#define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_PREVIEW_CALENDAR_OCCURRENCES
+RustBuffer uniffi_opendiff_ffi_fn_func_preview_calendar_occurrences(RustBuffer anchor_date, int64_t value, RustBuffer unit, uint32_t count, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_FN_FUNC_TODAY_ISO_DATE
@@ -812,6 +827,12 @@ void ffi_opendiff_ffi_rust_future_free_void(uint64_t handle
 void ffi_opendiff_ffi_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_ADVANCE_CALENDAR_ANCHOR_ON_COMPLETION
+#define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_ADVANCE_CALENDAR_ANCHOR_ON_COMPLETION
+uint16_t uniffi_opendiff_ffi_checksum_func_advance_calendar_anchor_on_completion(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_CURRENT_SCHEMA_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_CURRENT_SCHEMA_VERSION
 uint16_t uniffi_opendiff_ffi_checksum_func_current_schema_version(void
@@ -821,6 +842,12 @@ uint16_t uniffi_opendiff_ffi_checksum_func_current_schema_version(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_DEFAULT_DUE_THRESHOLDS
 #define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_DEFAULT_DUE_THRESHOLDS
 uint16_t uniffi_opendiff_ffi_checksum_func_default_due_thresholds(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_EFFECTIVE_REMINDER_LEAD_DAYS
+#define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_EFFECTIVE_REMINDER_LEAD_DAYS
+uint16_t uniffi_opendiff_ffi_checksum_func_effective_reminder_lead_days(void
     
 );
 #endif
@@ -839,6 +866,12 @@ uint16_t uniffi_opendiff_ffi_checksum_func_parse_fuel_receipt(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_PARSE_FUEL_RECEIPT_BLOCKS
 #define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_PARSE_FUEL_RECEIPT_BLOCKS
 uint16_t uniffi_opendiff_ffi_checksum_func_parse_fuel_receipt_blocks(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_PREVIEW_CALENDAR_OCCURRENCES
+#define UNIFFI_FFIDEF_UNIFFI_OPENDIFF_FFI_CHECKSUM_FUNC_PREVIEW_CALENDAR_OCCURRENCES
+uint16_t uniffi_opendiff_ffi_checksum_func_preview_calendar_occurrences(void
     
 );
 #endif

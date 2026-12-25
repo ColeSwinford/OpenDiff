@@ -292,20 +292,41 @@ private struct MaintenanceEvaluationRow: View {
             }
 
             if row.dueOdometerText != nil || row.dueDateText != nil {
-                HStack(spacing: 12) {
-                    if let dueOdometerText = row.dueOdometerText {
-                        Text(dueOdometerText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .openDiffNumeric()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        if let dueOdometerText = row.dueOdometerText {
+                            Text(dueOdometerText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .openDiffNumeric()
+                        }
+                        if let dueDateText = row.dueDateText {
+                            Text(dueDateText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .openDiffNumeric()
+                        }
                     }
-                    if let dueDateText = row.dueDateText {
-                        Text(dueDateText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .openDiffNumeric()
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let dueOdometerText = row.dueOdometerText {
+                            Text(dueOdometerText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .openDiffNumeric()
+                        }
+                        if let dueDateText = row.dueDateText {
+                            Text(dueDateText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .openDiffNumeric()
+                        }
                     }
                 }
             }
@@ -451,7 +472,7 @@ private struct CompleteMaintenanceSheet: View {
                                         .openDiffNumeric()
                                 }
                                 if let dueDate = current.dueDate {
-                                    Text("Due \(dueDate)")
+                                    Text("Due \(Formatting.shortDisplayDate(fromIsoDate: dueDate))")
                                         .lineLimit(1)
                                         .openDiffNumeric()
                                 }
@@ -599,6 +620,12 @@ private struct MaintenanceRuleEditorSheet: View {
         case notes
     }
 
+    private enum TimeScheduleMode: String, CaseIterable, Hashable {
+        case none = "None"
+        case rolling = "Days"
+        case calendar = "Calendar"
+    }
+
     @EnvironmentObject private var store: OpenDiffStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -609,12 +636,18 @@ private struct MaintenanceRuleEditorSheet: View {
 
     @State private var name: String
     @State private var intervalOdometerText: String
+    @State private var timeScheduleMode: TimeScheduleMode
     @State private var intervalDaysText: String
+    @State private var calendarValueText: String
+    @State private var calendarUnit: CalendarIntervalUnit
+    @State private var calendarAnchorDate: String
     @State private var hasLastCompletedDate: Bool
     @State private var lastCompletedDate: String
     @State private var lastCompletedOdometerText: String
     @State private var notes: String
     @State private var notificationsEnabled: Bool
+    @State private var reminderLeadDays: Int64
+    @State private var didManuallySelectReminderLeadDays: Bool
     @State private var countdownDisplay: CountdownDisplay
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @State private var isSaving: Bool = false
@@ -622,6 +655,7 @@ private struct MaintenanceRuleEditorSheet: View {
     @State private var inlineError: String?
     @State private var isIntervalOdometerFocused: Bool = false
     @State private var isIntervalDaysFocused: Bool = false
+    @State private var isCalendarValueFocused: Bool = false
     @State private var isLastCompletedOdometerFocused: Bool = false
     @FocusState private var focusedField: FocusField?
 
@@ -635,17 +669,38 @@ private struct MaintenanceRuleEditorSheet: View {
         self.onLogCompletion = onLogCompletion
         _name = State(initialValue: existingRule?.name ?? "")
         _intervalOdometerText = State(initialValue: existingRule?.intervalOdometer.map(String.init) ?? "")
+
+        let initialMode: TimeScheduleMode
+        if let existingRule {
+            if existingRule.hasCalendarSchedule {
+                initialMode = .calendar
+            } else if existingRule.intervalDays != nil {
+                initialMode = .rolling
+            } else {
+                initialMode = .none
+            }
+        } else {
+            initialMode = .rolling
+        }
+        _timeScheduleMode = State(initialValue: initialMode)
         _intervalDaysText = State(initialValue: existingRule?.intervalDays.map(String.init) ?? "")
+        _calendarValueText = State(initialValue: existingRule?.calendarIntervalValue.map(String.init) ?? "1")
+        _calendarUnit = State(initialValue: existingRule?.calendarIntervalUnit ?? .weeks)
+        _calendarAnchorDate = State(initialValue: existingRule?.calendarAnchorDate ?? todayIsoDate())
+
         let existingDate = existingRule?.lastCompletedDate
         _hasLastCompletedDate = State(initialValue: existingDate != nil)
         _lastCompletedDate = State(initialValue: existingDate ?? todayIsoDate())
         _lastCompletedOdometerText = State(initialValue: existingRule?.lastCompletedOdometer.map(String.init) ?? "")
         _notes = State(initialValue: existingRule?.notes ?? "")
         _notificationsEnabled = State(initialValue: existingRule?.notificationsEnabled ?? true)
+        _reminderLeadDays = State(initialValue: existingRule?.reminderLeadDays ?? 14)
+        _didManuallySelectReminderLeadDays = State(initialValue: existingRule?.reminderLeadDays != nil)
 
         let initialDisplay: CountdownDisplay
         if let existingRule {
-            switch (existingRule.intervalOdometer != nil, existingRule.intervalDays != nil) {
+            let hasTime = existingRule.intervalDays != nil || existingRule.hasCalendarSchedule
+            switch (existingRule.intervalOdometer != nil, hasTime) {
             case (true, true):
                 initialDisplay = existingRule.countdownDisplay
             case (true, false):
@@ -674,17 +729,74 @@ private struct MaintenanceRuleEditorSheet: View {
         return parsed > 0
     }
 
-    private var hasValidDaysInterval: Bool {
+    private var parsedRollingDaysInterval: Int64? {
+        guard timeScheduleMode == .rolling else { return nil }
         let trimmed = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let parsed = Int64(trimmed) else {
-            return false
+        guard !trimmed.isEmpty, let parsed = Int64(trimmed), parsed > 0 else {
+            return nil
         }
-        return parsed > 0
+        return parsed
+    }
+
+    private var parsedCalendarIntervalValue: Int64? {
+        guard timeScheduleMode == .calendar else { return nil }
+        let trimmed = calendarValueText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let parsed = Int64(trimmed), parsed > 0 else {
+            return nil
+        }
+        return parsed
+    }
+
+    private var hasValidTimeSchedule: Bool {
+        switch timeScheduleMode {
+        case .none:
+            return false
+        case .rolling:
+            return parsedRollingDaysInterval != nil
+        case .calendar:
+            return parsedCalendarIntervalValue != nil
+                && Formatting.parseIsoDate(calendarAnchorDate) != nil
+        }
+    }
+
+    private var approximateActiveCycleDays: Int64? {
+        switch timeScheduleMode {
+        case .none:
+            return nil
+        case .rolling:
+            return parsedRollingDaysInterval
+        case .calendar:
+            guard let value = parsedCalendarIntervalValue else { return nil }
+            return Formatting.approximateCalendarIntervalDays(value: value, unit: calendarUnit)
+        }
+    }
+
+    private var calendarPreviewCaption: String? {
+        guard timeScheduleMode == .calendar,
+              let value = parsedCalendarIntervalValue else {
+            return nil
+        }
+        return Formatting.calendarSchedulePreview(
+            anchorDate: calendarAnchorDate,
+            value: value,
+            unit: calendarUnit
+        )
+    }
+
+    private var reminderLeadDaysBinding: Binding<Int64> {
+        Binding(
+            get: { reminderLeadDays },
+            set: { newValue in
+                reminderLeadDays = newValue
+                didManuallySelectReminderLeadDays = true
+                OpenDiffHaptics.selection()
+            }
+        )
     }
 
     private var isMileageCountdownActive: Bool {
         guard hasValidOdometerInterval else { return false }
-        if hasValidDaysInterval {
+        if hasValidTimeSchedule {
             return countdownDisplay == .both || countdownDisplay == .miles
         }
         return true
@@ -699,8 +811,15 @@ private struct MaintenanceRuleEditorSheet: View {
     }
 
     private var isMissingBothIntervals: Bool {
-        intervalOdometerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let odomEmpty = intervalOdometerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        switch timeScheduleMode {
+        case .none:
+            return odomEmpty
+        case .rolling:
+            return odomEmpty && intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .calendar:
+            return false
+        }
     }
 
     private var intervalOdometerFormatError: String? {
@@ -713,9 +832,22 @@ private struct MaintenanceRuleEditorSheet: View {
     }
 
     private var intervalDaysFormatError: String? {
+        guard timeScheduleMode == .rolling else { return nil }
         let trimmedDays = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedDays.isEmpty else { return nil }
         guard let parsed = Int64(trimmedDays), parsed > 0 else {
+            return "Enter a positive whole number"
+        }
+        return nil
+    }
+
+    private var calendarValueValidationError: String? {
+        guard timeScheduleMode == .calendar else { return nil }
+        let trimmed = calendarValueText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return "Required"
+        }
+        guard let parsed = Int64(trimmed), parsed > 0 else {
             return "Enter a positive whole number"
         }
         return nil
@@ -738,8 +870,8 @@ private struct MaintenanceRuleEditorSheet: View {
         return nil
     }
 
-    private func syncCountdownDisplay(previousBoth: Bool, hasOdometer: Bool, hasDays: Bool) {
-        switch (hasOdometer, hasDays) {
+    private func syncCountdownDisplay(previousBoth: Bool, hasOdometer: Bool, hasTime: Bool) {
+        switch (hasOdometer, hasTime) {
         case (true, false):
             countdownDisplay = .miles
         case (false, true):
@@ -751,6 +883,13 @@ private struct MaintenanceRuleEditorSheet: View {
         case (false, false):
             countdownDisplay = .both
         }
+    }
+
+    private func autoAdjustReminderLeadDaysIfNeeded() {
+        guard !didManuallySelectReminderLeadDays else { return }
+        reminderLeadDays = Formatting.defaultReminderLeadDays(
+            forApproximateIntervalDays: approximateActiveCycleDays
+        )
     }
 
     var body: some View {
@@ -794,7 +933,11 @@ private struct MaintenanceRuleEditorSheet: View {
                             lastCompletedOdometer: liveEvaluation.rule.lastCompletedOdometer,
                             notes: liveEvaluation.rule.notes,
                             notificationsEnabled: liveEvaluation.rule.notificationsEnabled,
-                            countdownDisplay: countdownDisplay
+                            countdownDisplay: countdownDisplay,
+                            calendarIntervalValue: liveEvaluation.rule.calendarIntervalValue,
+                            calendarIntervalUnit: liveEvaluation.rule.calendarIntervalUnit,
+                            calendarAnchorDate: liveEvaluation.rule.calendarAnchorDate,
+                            reminderLeadDays: liveEvaluation.rule.reminderLeadDays
                         )
                         let previewEvaluation = MaintenanceEvaluation(
                             rule: previewRule,
@@ -837,7 +980,7 @@ private struct MaintenanceRuleEditorSheet: View {
                                         .openDiffNumeric()
                                 }
                                 if let dueDate = liveEvaluation.dueDate {
-                                    Text("Due on \(dueDate)")
+                                    Text("Due \(Formatting.shortDisplayDate(fromIsoDate: dueDate))")
                                         .lineLimit(1)
                                         .openDiffNumeric()
                                 }
@@ -901,28 +1044,95 @@ private struct MaintenanceRuleEditorSheet: View {
                     message: intervalOdometerFormatError
                 )
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Time Interval (days)")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Time Schedule")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    NumericTextField(
-                        placeholder: "e.g., 180",
-                        text: $intervalDaysText,
-                        keyboardType: .numberPad,
-                        isFocused: $isIntervalDaysFocused
-                    )
-                    .openDiffNumeric()
+                    Picker("Time Schedule", selection: $timeScheduleMode) {
+                        ForEach(TimeScheduleMode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                 }
-                .openDiffValidationHighlight(
-                    isInvalid: hasAttemptedSave && (isMissingBothIntervals || intervalDaysFormatError != nil),
-                    message: intervalDaysFormatError
-                )
+                .padding(.vertical, 2)
+
+                switch timeScheduleMode {
+                case .none:
+                    EmptyView()
+                case .rolling:
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Time Interval (days)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        NumericTextField(
+                            placeholder: "e.g., 180",
+                            text: $intervalDaysText,
+                            keyboardType: .numberPad,
+                            isFocused: $isIntervalDaysFocused
+                        )
+                        .openDiffNumeric()
+                    }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && (isMissingBothIntervals || intervalDaysFormatError != nil),
+                        message: intervalDaysFormatError
+                    )
+                case .calendar:
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Repeat Every")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            NumericTextField(
+                                placeholder: "1",
+                                text: $calendarValueText,
+                                keyboardType: .numberPad,
+                                isFocused: $isCalendarValueFocused
+                            )
+                            .openDiffNumeric()
+                            .frame(maxWidth: 110)
+
+                            Spacer(minLength: 8)
+
+                            Picker("Unit", selection: $calendarUnit) {
+                                ForEach(CalendarIntervalUnit.allCases, id: \.self) { unit in
+                                    Text(
+                                        Formatting.calendarUnitTitle(
+                                            unit,
+                                            plural: parsedCalendarIntervalValue != 1
+                                        )
+                                    )
+                                    .tag(unit)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                        }
+                    }
+                    .openDiffValidationHighlight(
+                        isInvalid: hasAttemptedSave && calendarValueValidationError != nil,
+                        message: calendarValueValidationError
+                    )
+
+                    IsoDatePickerRow(
+                        title: "Start / Next Due Date",
+                        isoDate: $calendarAnchorDate
+                    )
+
+                    if let preview = calendarPreviewCaption {
+                        OpenDiffValidationMessageView(
+                            message: preview,
+                            systemImage: "calendar",
+                            color: .secondary
+                        )
+                    }
+                }
 
                 if hasAttemptedSave && isMissingBothIntervals {
                     OpenDiffValidationMessageView(message: "Enter a mileage or time interval")
                 }
 
-                if hasValidOdometerInterval && hasValidDaysInterval {
+                if hasValidOdometerInterval && hasValidTimeSchedule {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Countdown Display")
                             .font(.subheadline)
@@ -947,12 +1157,14 @@ private struct MaintenanceRuleEditorSheet: View {
             }
 
             Section("Last Completed Baseline (Optional)") {
-                OptionalIsoDatePickerRow(
-                    toggleTitle: "Set Last Completed Date",
-                    dateTitle: "Last Date",
-                    hasDate: $hasLastCompletedDate,
-                    isoDate: $lastCompletedDate
-                )
+                if timeScheduleMode != .calendar {
+                    OptionalIsoDatePickerRow(
+                        toggleTitle: "Set Last Completed Date",
+                        dateTitle: "Last Date",
+                        hasDate: $hasLastCompletedDate,
+                        isoDate: $lastCompletedDate
+                    )
+                }
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Last Completed Odometer (mi)")
@@ -984,6 +1196,16 @@ private struct MaintenanceRuleEditorSheet: View {
                         }
                     }
 
+                if notificationsEnabled {
+                    Picker("Alert Timing", selection: reminderLeadDaysBinding) {
+                        ForEach(Formatting.allowedReminderLeadDays, id: \.self) { leadDays in
+                            Text(Formatting.reminderLeadDaysTitle(leadDays))
+                                .tag(leadDays)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+
                 if notificationsEnabled && notificationStatus == .denied {
                     VStack(alignment: .leading, spacing: 8) {
                         Label(
@@ -1003,7 +1225,9 @@ private struct MaintenanceRuleEditorSheet: View {
             } header: {
                 Text("Notifications")
             } footer: {
-                Text("Sends calendar alerts 14 days before date-based due dates and immediate alerts when mileage crosses into Due Soon or Overdue.")
+                Text(
+                    "Sends calendar alerts \(Formatting.reminderLeadDaysFooterPhrase(reminderLeadDays)) and immediate alerts when mileage crosses into Due Soon or Overdue."
+                )
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -1016,17 +1240,20 @@ private struct MaintenanceRuleEditorSheet: View {
         }
         .onChange(of: hasValidOdometerInterval) { oldOdom, newOdom in
             syncCountdownDisplay(
-                previousBoth: oldOdom && hasValidDaysInterval,
+                previousBoth: oldOdom && hasValidTimeSchedule,
                 hasOdometer: newOdom,
-                hasDays: hasValidDaysInterval
+                hasTime: hasValidTimeSchedule
             )
         }
-        .onChange(of: hasValidDaysInterval) { oldDays, newDays in
+        .onChange(of: hasValidTimeSchedule) { oldTime, newTime in
             syncCountdownDisplay(
-                previousBoth: hasValidOdometerInterval && oldDays,
+                previousBoth: hasValidOdometerInterval && oldTime,
                 hasOdometer: hasValidOdometerInterval,
-                hasDays: newDays
+                hasTime: newTime
             )
+        }
+        .onChange(of: approximateActiveCycleDays) { _, _ in
+            autoAdjustReminderLeadDaysIfNeeded()
         }
         .task {
             notificationStatus = await MaintenanceNotificationScheduler.shared.authorizationStatus()
@@ -1046,6 +1273,9 @@ private struct MaintenanceRuleEditorSheet: View {
                 lastCompletedDate = updatedDate
             } else {
                 hasLastCompletedDate = false
+            }
+            if let updatedAnchor = updatedRule.calendarAnchorDate {
+                calendarAnchorDate = updatedAnchor
             }
         }
         .toolbar {
@@ -1068,6 +1298,7 @@ private struct MaintenanceRuleEditorSheet: View {
         focusedField = nil
         isIntervalOdometerFocused = false
         isIntervalDaysFocused = false
+        isCalendarValueFocused = false
         isLastCompletedOdometerFocused = false
         dismissKeyboard()
     }
@@ -1079,6 +1310,7 @@ private struct MaintenanceRuleEditorSheet: View {
         let hasValidationFailure = nameValidationError != nil
             || intervalOdometerValidationError != nil
             || intervalDaysValidationError != nil
+            || calendarValueValidationError != nil
             || lastCompletedOdometerValidationError != nil
 
         if hasValidationFailure {
@@ -1086,22 +1318,32 @@ private struct MaintenanceRuleEditorSheet: View {
             if nameValidationError != nil {
                 isIntervalOdometerFocused = false
                 isIntervalDaysFocused = false
+                isCalendarValueFocused = false
                 isLastCompletedOdometerFocused = false
                 focusedField = .name
             } else if intervalOdometerValidationError != nil {
                 focusedField = nil
                 isIntervalDaysFocused = false
+                isCalendarValueFocused = false
                 isLastCompletedOdometerFocused = false
                 isIntervalOdometerFocused = true
             } else if intervalDaysValidationError != nil {
                 focusedField = nil
                 isIntervalOdometerFocused = false
+                isCalendarValueFocused = false
                 isLastCompletedOdometerFocused = false
                 isIntervalDaysFocused = true
+            } else if calendarValueValidationError != nil {
+                focusedField = nil
+                isIntervalOdometerFocused = false
+                isIntervalDaysFocused = false
+                isLastCompletedOdometerFocused = false
+                isCalendarValueFocused = true
             } else {
                 focusedField = nil
                 isIntervalOdometerFocused = false
                 isIntervalDaysFocused = false
+                isCalendarValueFocused = false
                 isLastCompletedOdometerFocused = true
             }
             OpenDiffHaptics.warning()
@@ -1111,8 +1353,27 @@ private struct MaintenanceRuleEditorSheet: View {
         let trimmedIntervalOdom = intervalOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
         let intervalOdom: Int64? = trimmedIntervalOdom.isEmpty ? nil : Formatting.parseOdometer(trimmedIntervalOdom)
 
-        let trimmedIntervalDays = intervalDaysText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let intervalDays: Int64? = trimmedIntervalDays.isEmpty ? nil : Int64(trimmedIntervalDays)
+        let intervalDays: Int64?
+        let calendarValue: Int64?
+        let resolvedCalendarUnit: CalendarIntervalUnit?
+        let resolvedCalendarAnchor: String?
+        switch timeScheduleMode {
+        case .none:
+            intervalDays = nil
+            calendarValue = nil
+            resolvedCalendarUnit = nil
+            resolvedCalendarAnchor = nil
+        case .rolling:
+            intervalDays = parsedRollingDaysInterval
+            calendarValue = nil
+            resolvedCalendarUnit = nil
+            resolvedCalendarAnchor = nil
+        case .calendar:
+            intervalDays = nil
+            calendarValue = parsedCalendarIntervalValue
+            resolvedCalendarUnit = calendarUnit
+            resolvedCalendarAnchor = calendarAnchorDate.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
 
         let trimmedLastOdom = lastCompletedOdometerText.trimmingCharacters(in: .whitespacesAndNewlines)
         let lastOdom: Int64? = trimmedLastOdom.isEmpty ? nil : Formatting.parseOdometer(trimmedLastOdom)
@@ -1120,14 +1381,20 @@ private struct MaintenanceRuleEditorSheet: View {
         clearFocus()
 
         let ruleName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedDate: String? = hasLastCompletedDate
-            ? lastCompletedDate.trimmingCharacters(in: .whitespacesAndNewlines)
-            : nil
+        let resolvedDate: String?
+        if timeScheduleMode == .calendar {
+            resolvedDate = existingRule?.lastCompletedDate
+        } else {
+            resolvedDate = hasLastCompletedDate
+                ? lastCompletedDate.trimmingCharacters(in: .whitespacesAndNewlines)
+                : nil
+        }
         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedNotes = trimmedNotes.isEmpty ? nil : trimmedNotes
         let isNotificationsEnabled = notificationsEnabled
+        let hasTime = intervalDays != nil || calendarValue != nil
         let resolvedCountdownDisplay: CountdownDisplay
-        switch (intervalOdom != nil, intervalDays != nil) {
+        switch (intervalOdom != nil, hasTime) {
         case (true, true):
             resolvedCountdownDisplay = countdownDisplay
         case (true, false):
@@ -1137,6 +1404,7 @@ private struct MaintenanceRuleEditorSheet: View {
         case (false, false):
             resolvedCountdownDisplay = .both
         }
+        let resolvedReminderLeadDays: Int64? = reminderLeadDays
 
         isSaving = true
         Task { @MainActor in
@@ -1152,7 +1420,11 @@ private struct MaintenanceRuleEditorSheet: View {
                             lastCompletedOdometer: lastOdom,
                             notes: resolvedNotes,
                             notificationsEnabled: isNotificationsEnabled,
-                            countdownDisplay: resolvedCountdownDisplay
+                            countdownDisplay: resolvedCountdownDisplay,
+                            calendarIntervalValue: calendarValue,
+                            calendarIntervalUnit: resolvedCalendarUnit,
+                            calendarAnchorDate: resolvedCalendarAnchor,
+                            reminderLeadDays: resolvedReminderLeadDays
                         )
                     )
                 } else {
@@ -1166,7 +1438,11 @@ private struct MaintenanceRuleEditorSheet: View {
                             lastCompletedOdometer: lastOdom,
                             notes: resolvedNotes,
                             notificationsEnabled: isNotificationsEnabled,
-                            countdownDisplay: resolvedCountdownDisplay
+                            countdownDisplay: resolvedCountdownDisplay,
+                            calendarIntervalValue: calendarValue,
+                            calendarIntervalUnit: resolvedCalendarUnit,
+                            calendarAnchorDate: resolvedCalendarAnchor,
+                            reminderLeadDays: resolvedReminderLeadDays
                         )
                     )
                 }

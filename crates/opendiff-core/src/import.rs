@@ -878,6 +878,10 @@ fn import_rule_rows<R: Read>(
             notes,
             notifications_enabled: true,
             countdown_display: CountdownDisplay::Both,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         };
         input.validate()?;
 
@@ -1118,6 +1122,10 @@ pub(crate) fn run_vehicle_json_import(
             notes: rule.notes.clone(),
             notifications_enabled: rule.notifications_enabled,
             countdown_display: rule.countdown_display,
+            calendar_interval_value: rule.calendar_interval_value,
+            calendar_interval_unit: rule.calendar_interval_unit,
+            calendar_anchor_date: rule.calendar_anchor_date.clone(),
+            reminder_lead_days: rule.reminder_lead_days,
         }
         .validate()?;
     }
@@ -1321,6 +1329,9 @@ pub(crate) fn run_vehicle_json_import(
     // Restore maintenance_rules before modifications and remap rule IDs cleanly.
     let mut rule_id_map: HashMap<i64, i64> = HashMap::with_capacity(bundle.maintenance_rules.len());
     for rule in &bundle.maintenance_rules {
+        let cal_unit_str = rule
+            .calendar_interval_unit
+            .map(crate::models::CalendarIntervalUnit::as_str);
         let existing_id: Option<i64> = {
             let mut stmt = tx.prepare_cached(
                 "SELECT id FROM maintenance_rules
@@ -1329,6 +1340,10 @@ pub(crate) fn run_vehicle_json_import(
                    AND last_completed_date IS ?5 AND last_completed_odometer IS ?6
                    AND notes IS ?7 AND notifications_enabled = ?8
                    AND countdown_display = ?9
+                   AND calendar_interval_value IS ?10
+                   AND calendar_interval_unit IS ?11
+                   AND calendar_anchor_date IS ?12
+                   AND reminder_lead_days IS ?13
                  ORDER BY id ASC LIMIT 1",
             )?;
             stmt.query_row(
@@ -1342,6 +1357,10 @@ pub(crate) fn run_vehicle_json_import(
                     rule.notes,
                     rule.notifications_enabled,
                     rule.countdown_display.as_str(),
+                    rule.calendar_interval_value,
+                    cal_unit_str,
+                    rule.calendar_anchor_date,
+                    rule.reminder_lead_days,
                 ],
                 |r| r.get(0),
             )
@@ -1353,8 +1372,11 @@ pub(crate) fn run_vehicle_json_import(
         } else {
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO maintenance_rules
-                 (vehicle_id, name, interval_odometer, interval_days, last_completed_date, last_completed_odometer, notes, notifications_enabled, countdown_display)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 (vehicle_id, name, interval_odometer, interval_days, last_completed_date,
+                  last_completed_odometer, notes, notifications_enabled, countdown_display,
+                  calendar_interval_value, calendar_interval_unit, calendar_anchor_date,
+                  reminder_lead_days)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             )?;
             stmt.execute(params![
                 vehicle_id,
@@ -1366,6 +1388,10 @@ pub(crate) fn run_vehicle_json_import(
                 rule.notes,
                 rule.notifications_enabled,
                 rule.countdown_display.as_str(),
+                rule.calendar_interval_value,
+                cal_unit_str,
+                rule.calendar_anchor_date,
+                rule.reminder_lead_days,
             ])?;
             let new_rule_id = tx.last_insert_rowid();
             rule_id_map.insert(rule.id, new_rule_id);
@@ -1876,6 +1902,10 @@ Date,Odometer,Description,Brand,Category,Cost,Notes
                 notes: None,
                 notifications_enabled: false,
                 countdown_display: CountdownDisplay::Days,
+                calendar_interval_value: None,
+                calendar_interval_unit: None,
+                calendar_anchor_date: None,
+                reminder_lead_days: None,
             })
             .expect("muted rule");
 

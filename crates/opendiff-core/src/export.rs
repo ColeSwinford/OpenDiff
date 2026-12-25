@@ -1441,7 +1441,19 @@ fn format_rule_interval(rule: &MaintenanceRule) -> String {
     if let Some(odom) = rule.interval_odometer {
         parts.push(format_odometer(odom));
     }
-    if let Some(days) = rule.interval_days {
+    if let (Some(val), Some(unit)) = (rule.calendar_interval_value, rule.calendar_interval_unit) {
+        let unit_label = match (val, unit) {
+            (1, crate::models::CalendarIntervalUnit::Days) => "Daily".to_owned(),
+            (1, crate::models::CalendarIntervalUnit::Weeks) => "Weekly".to_owned(),
+            (1, crate::models::CalendarIntervalUnit::Months) => "Monthly".to_owned(),
+            (1, crate::models::CalendarIntervalUnit::Years) => "Yearly".to_owned(),
+            (n, crate::models::CalendarIntervalUnit::Days) => format!("Every {n} days"),
+            (n, crate::models::CalendarIntervalUnit::Weeks) => format!("Every {n} weeks"),
+            (n, crate::models::CalendarIntervalUnit::Months) => format!("Every {n} months"),
+            (n, crate::models::CalendarIntervalUnit::Years) => format!("Every {n} years"),
+        };
+        parts.push(unit_label);
+    } else if let Some(days) = rule.interval_days {
         parts.push(format!("{days} days"));
     }
     if parts.is_empty() {
@@ -1795,6 +1807,10 @@ mod tests {
             notes: None,
             notifications_enabled: true,
             countdown_display: CountdownDisplay::Both,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         })
         .expect("rule");
 

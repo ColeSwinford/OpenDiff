@@ -410,6 +410,10 @@ fn full_crud_round_trips_persisted_on_disk() {
                 notes: None,
                 notifications_enabled: true,
                 countdown_display: CountdownDisplay::Miles,
+                calendar_interval_value: None,
+                calendar_interval_unit: None,
+                calendar_anchor_date: None,
+                reminder_lead_days: None,
             })
             .expect("create rule");
 
@@ -564,6 +568,10 @@ fn full_crud_round_trips_persisted_on_disk() {
                 notes: Some("Updated interval".to_owned()),
                 notifications_enabled: false,
                 countdown_display: CountdownDisplay::Days,
+                calendar_interval_value: None,
+                calendar_interval_unit: None,
+                calendar_anchor_date: None,
+                reminder_lead_days: None,
             },
         )
         .expect("update rule");
@@ -760,6 +768,10 @@ fn file_backed_foreign_key_cascade_and_validation_rejections() {
             notes: None,
             notifications_enabled: true,
             countdown_display: CountdownDisplay::Both,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         })
         .expect("create rule");
     let modification = db
@@ -926,6 +938,10 @@ fn file_backed_maintenance_evaluation_and_fuel_economy_pipeline() {
             notes: None,
             notifications_enabled: true,
             countdown_display: CountdownDisplay::Both,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         })
         .expect("rule 1");
         db.create_maintenance_rule(&NewMaintenanceRule {
@@ -938,6 +954,10 @@ fn file_backed_maintenance_evaluation_and_fuel_economy_pipeline() {
             notes: None,
             notifications_enabled: true,
             countdown_display: CountdownDisplay::Days,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         })
         .expect("rule 2");
         db.create_maintenance_rule(&NewMaintenanceRule {
@@ -950,6 +970,10 @@ fn file_backed_maintenance_evaluation_and_fuel_economy_pipeline() {
             notes: None,
             notifications_enabled: true,
             countdown_display: CountdownDisplay::Miles,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         })
         .expect("rule 3");
 
@@ -997,6 +1021,10 @@ fn file_backed_maintenance_evaluation_and_fuel_economy_pipeline() {
         notes: None,
         notifications_enabled: true,
         countdown_display: CountdownDisplay::Miles,
+        calendar_interval_value: None,
+        calendar_interval_unit: None,
+        calendar_anchor_date: None,
+        reminder_lead_days: None,
     })
     .expect("create unanchored rule");
     let unanchored_evals = db
@@ -1408,6 +1436,10 @@ fn mod_odometer_propagates_to_current_odometer_and_maintenance_on_create_edit_de
         notes: None,
         notifications_enabled: true,
         countdown_display: CountdownDisplay::Both,
+        calendar_interval_value: None,
+        calendar_interval_unit: None,
+        calendar_anchor_date: None,
+        reminder_lead_days: None,
     })
     .expect("create rule");
 
@@ -2070,6 +2102,10 @@ fn file_backed_v5_to_v6_migration_preserves_rules_and_defaults_notifications_ena
                     notes: migrated_rule.notes,
                     notifications_enabled: false,
                     countdown_display: migrated_rule.countdown_display,
+                    calendar_interval_value: None,
+                    calendar_interval_unit: None,
+                    calendar_anchor_date: None,
+                    reminder_lead_days: None,
                 },
             )
             .expect("disable notifications on rule");
@@ -2348,7 +2384,7 @@ fn file_backed_v7_to_v8_migration_preserves_rules_and_defaults_countdown_display
         let db = Database::open(&db_path).expect("migrate v7->v8");
         let status = db.pragma_status().expect("pragmas");
         assert_eq!(status.user_version, CURRENT_SCHEMA_VERSION);
-        assert_eq!(status.user_version, 8);
+        assert_eq!(status.user_version, 9);
         assert_eq!(status.journal_mode.to_lowercase(), "delete");
         assert_eq!(status.synchronous, 2);
         assert!(status.foreign_keys);
@@ -2373,6 +2409,10 @@ fn file_backed_v7_to_v8_migration_preserves_rules_and_defaults_countdown_display
                     notes: migrated.notes,
                     notifications_enabled: migrated.notifications_enabled,
                     countdown_display: CountdownDisplay::Miles,
+                    calendar_interval_value: None,
+                    calendar_interval_unit: None,
+                    calendar_anchor_date: None,
+                    reminder_lead_days: None,
                 },
             )
             .expect("update countdown_display to miles");
@@ -2393,5 +2433,264 @@ fn file_backed_v7_to_v8_migration_preserves_rules_and_defaults_countdown_display
             .expect("persisted v8 rule");
         assert_eq!(persisted.countdown_display, CountdownDisplay::Miles);
         assert_no_sidecars(&db_path);
+    }
+}
+
+#[test]
+fn file_backed_v8_to_v9_migration_and_calendar_json_backup_roundtrip() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("legacy_v8.sqlite");
+
+    let (vehicle_id, legacy_rule_id) = {
+        let conn = rusqlite::Connection::open(&db_path).expect("open raw v8 sqlite");
+        conn.execute_batch(
+            "PRAGMA journal_mode = DELETE;
+             PRAGMA synchronous = FULL;
+             PRAGMA foreign_keys = ON;
+             CREATE TABLE vehicles (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 year INTEGER,
+                 make TEXT NOT NULL,
+                 model TEXT NOT NULL,
+                 license_plate TEXT,
+                 vin TEXT,
+                 notes TEXT,
+                 icon TEXT NOT NULL DEFAULT 'sedan',
+                 color_hex TEXT NOT NULL DEFAULT '#2563EB'
+             );
+             CREATE TABLE service_records (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 vehicle_id INTEGER NOT NULL,
+                 date TEXT NOT NULL,
+                 odometer INTEGER NOT NULL CHECK (odometer >= 0),
+                 description TEXT NOT NULL,
+                 cost_cents INTEGER NOT NULL CHECK (cost_cents >= 0),
+                 category TEXT,
+                 notes TEXT,
+                 kind TEXT NOT NULL DEFAULT 'service',
+                 FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+             );
+             CREATE TABLE odometer_entries (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 vehicle_id INTEGER NOT NULL,
+                 date TEXT NOT NULL,
+                 odometer INTEGER NOT NULL CHECK (odometer >= 0),
+                 notes TEXT,
+                 FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+             );
+             CREATE TABLE fuel_entries (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 vehicle_id INTEGER NOT NULL,
+                 date TEXT NOT NULL,
+                 odometer INTEGER CHECK (odometer IS NULL OR odometer >= 0),
+                 fuel_milliunits INTEGER NOT NULL CHECK (fuel_milliunits >= 0),
+                 cost_cents INTEGER NOT NULL CHECK (cost_cents >= 0),
+                 is_full_tank INTEGER NOT NULL CHECK (is_full_tank IN (0, 1)),
+                 missed_fill_up INTEGER NOT NULL DEFAULT 0 CHECK (missed_fill_up IN (0, 1)),
+                 notes TEXT,
+                 FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+             );
+             CREATE TABLE maintenance_rules (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 vehicle_id INTEGER NOT NULL,
+                 name TEXT NOT NULL,
+                 interval_odometer INTEGER CHECK (interval_odometer IS NULL OR interval_odometer > 0),
+                 interval_days INTEGER CHECK (interval_days IS NULL OR interval_days > 0),
+                 last_completed_date TEXT,
+                 last_completed_odometer INTEGER CHECK (last_completed_odometer IS NULL OR last_completed_odometer >= 0),
+                 notes TEXT,
+                 notifications_enabled INTEGER NOT NULL DEFAULT 1,
+                 countdown_display TEXT NOT NULL DEFAULT 'both',
+                 FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+             );
+             CREATE TABLE modifications (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 vehicle_id INTEGER NOT NULL,
+                 part_name TEXT NOT NULL,
+                 brand TEXT,
+                 category TEXT NOT NULL,
+                 install_date TEXT NOT NULL,
+                 install_odometer INTEGER CHECK (install_odometer IS NULL OR install_odometer >= 0),
+                 cost_cents INTEGER NOT NULL CHECK (cost_cents >= 0),
+                 notes TEXT,
+                 created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                 updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                 maintenance_rule_id INTEGER NULL REFERENCES maintenance_rules(id) ON DELETE SET NULL,
+                 FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+             );
+             PRAGMA user_version = 8;",
+        )
+        .expect("create v8 schema");
+
+        conn.execute(
+            "INSERT INTO vehicles (id, year, make, model, license_plate, vin, notes, icon, color_hex)
+             VALUES (1, 2023, 'Toyota', 'GR86', 'GR86-23', NULL, 'V8 coupe', 'coupe', '#DC2626')",
+            [],
+        )
+        .expect("insert v8 vehicle");
+        conn.execute(
+            "INSERT INTO maintenance_rules
+             (id, vehicle_id, name, interval_odometer, interval_days, last_completed_date,
+              last_completed_odometer, notes, notifications_enabled, countdown_display)
+             VALUES (21, 1, 'Engine Oil', 5000, 180, '2026-01-15', 12000, '0W-20', 1, 'both')",
+            [],
+        )
+        .expect("insert v8 rule");
+        (1i64, 21i64)
+    };
+    assert_no_sidecars(&db_path);
+
+    let v9_backup_json = {
+        let db = Database::open(&db_path).expect("migrate v8->v9");
+        let status = db.pragma_status().expect("pragmas");
+        assert_eq!(status.user_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(status.user_version, 9);
+        assert_eq!(status.journal_mode.to_lowercase(), "delete");
+        assert_eq!(status.synchronous, 2);
+        assert!(status.foreign_keys);
+
+        let migrated = db
+            .get_maintenance_rule(legacy_rule_id)
+            .expect("get migrated v8 rule");
+        assert_eq!(migrated.interval_days, Some(180));
+        assert_eq!(migrated.calendar_interval_value, None);
+        assert_eq!(migrated.calendar_interval_unit, None);
+        assert_eq!(migrated.calendar_anchor_date, None);
+        assert_eq!(migrated.reminder_lead_days, None);
+
+        let cal_rule = db
+            .create_maintenance_rule(&NewMaintenanceRule {
+                vehicle_id,
+                name: "Annual Registration".to_owned(),
+                interval_odometer: None,
+                interval_days: None,
+                last_completed_date: None,
+                last_completed_odometer: None,
+                notes: Some("Every Jan 1".to_owned()),
+                notifications_enabled: true,
+                countdown_display: CountdownDisplay::Days,
+                calendar_interval_value: Some(1),
+                calendar_interval_unit: Some(opendiff_core::CalendarIntervalUnit::Years),
+                calendar_anchor_date: Some("2027-01-01".to_owned()),
+                reminder_lead_days: Some(30),
+            })
+            .expect("create calendar rule");
+        assert_eq!(cal_rule.calendar_interval_value, Some(1));
+        assert_eq!(
+            cal_rule.calendar_interval_unit,
+            Some(opendiff_core::CalendarIntervalUnit::Years)
+        );
+        assert_eq!(cal_rule.calendar_anchor_date.as_deref(), Some("2027-01-01"));
+        assert_eq!(cal_rule.reminder_lead_days, Some(30));
+
+        assert_no_sidecars(&db_path);
+        db.export_vehicle_json(vehicle_id).expect("export v9 json")
+    };
+
+    // Reopen to verify idempotency and persistence on disk
+    {
+        let reopened = Database::open(&db_path).expect("reopen v9 db");
+        let rules = reopened
+            .list_maintenance_rules(vehicle_id)
+            .expect("list rules");
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[1].calendar_anchor_date.as_deref(), Some("2027-01-01"));
+        assert_eq!(rules[1].reminder_lead_days, Some(30));
+        assert_no_sidecars(&db_path);
+    }
+
+    // Restore v9 JSON backup into a fresh file-backed database
+    let restore_path = dir.path().join("restored_v9.sqlite");
+    {
+        let mut restored_db = Database::open(&restore_path).expect("open restore db");
+        let summary = restored_db
+            .import_vehicle_json(&v9_backup_json)
+            .expect("import v9 json");
+        assert_eq!(summary.imported_maintenance_rules, 2);
+        let restored_rules = restored_db
+            .list_maintenance_rules(summary.vehicle_id)
+            .expect("restored rules");
+        assert_eq!(restored_rules.len(), 2);
+        let restored_cal = restored_rules
+            .iter()
+            .find(|r| r.name == "Annual Registration")
+            .expect("restored calendar rule");
+        assert_eq!(restored_cal.calendar_interval_value, Some(1));
+        assert_eq!(
+            restored_cal.calendar_interval_unit,
+            Some(opendiff_core::CalendarIntervalUnit::Years)
+        );
+        assert_eq!(
+            restored_cal.calendar_anchor_date.as_deref(),
+            Some("2027-01-01")
+        );
+        assert_eq!(restored_cal.reminder_lead_days, Some(30));
+        assert_no_sidecars(&restore_path);
+    }
+
+    // Verify pre-v9 legacy JSON backup (missing v9 calendar/lead keys) restores cleanly
+    let legacy_json = r##"{
+        "schema_version": 8,
+        "vehicle": {
+            "id": 9,
+            "year": 2019,
+            "make": "Honda",
+            "model": "Civic",
+            "license_plate": "CIVIC-19",
+            "vin": null,
+            "notes": null,
+            "icon": "sedan",
+            "color_hex": "#2563EB"
+        },
+        "current_odometer": 42000,
+        "service_records": [],
+        "odometer_entries": [],
+        "fuel_entries": [],
+        "fuel_economy_stats": {
+            "entry_count": 0,
+            "total_fuel_milliunits": 0,
+            "total_cost_cents": 0,
+            "tracked_distance": 0,
+            "tracked_fuel_milliunits": 0,
+            "overall_economy_hundredths": null,
+            "segments": []
+        },
+        "maintenance_rules": [
+            {
+                "id": 77,
+                "vehicle_id": 9,
+                "name": "Oil Change",
+                "interval_odometer": 5000,
+                "interval_days": 180,
+                "last_completed_date": "2026-01-01",
+                "last_completed_odometer": 40000,
+                "notes": null,
+                "notifications_enabled": true,
+                "countdown_display": "both"
+            }
+        ],
+        "modifications": [],
+        "build_cost_summary": {
+            "mod_count": 0,
+            "total_cost_cents": 0,
+            "by_category": []
+        }
+    }"##;
+    let legacy_restore_path = dir.path().join("restored_pre_v9.sqlite");
+    {
+        let mut legacy_db = Database::open(&legacy_restore_path).expect("open legacy restore db");
+        let summary = legacy_db
+            .import_vehicle_json(legacy_json)
+            .expect("import pre-v9 json");
+        assert_eq!(summary.imported_maintenance_rules, 1);
+        let rules = legacy_db
+            .list_maintenance_rules(summary.vehicle_id)
+            .expect("legacy restored rules");
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].calendar_interval_value, None);
+        assert_eq!(rules[0].calendar_interval_unit, None);
+        assert_eq!(rules[0].calendar_anchor_date, None);
+        assert_eq!(rules[0].reminder_lead_days, None);
+        assert_no_sidecars(&legacy_restore_path);
     }
 }

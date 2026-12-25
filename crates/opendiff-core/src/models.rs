@@ -412,6 +412,49 @@ impl std::str::FromStr for CountdownDisplay {
     }
 }
 
+pub const ALLOWED_REMINDER_LEAD_DAYS: [i64; 6] = [0, 1, 3, 7, 14, 30];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarIntervalUnit {
+    Days,
+    Weeks,
+    Months,
+    Years,
+}
+
+impl CalendarIntervalUnit {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Days => "days",
+            Self::Weeks => "weeks",
+            Self::Months => "months",
+            Self::Years => "years",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "day" | "days" => Ok(Self::Days),
+            "week" | "weeks" => Ok(Self::Weeks),
+            "month" | "months" => Ok(Self::Months),
+            "year" | "years" => Ok(Self::Years),
+            _ => Err(OpenDiffError::Validation {
+                field: "calendar_interval_unit",
+                message: "must be 'days', 'weeks', 'months', or 'years'".to_owned(),
+            }),
+        }
+    }
+}
+
+impl std::str::FromStr for CalendarIntervalUnit {
+    type Err = OpenDiffError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        Self::parse(s)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MaintenanceRule {
     pub id: i64,
@@ -426,6 +469,22 @@ pub struct MaintenanceRule {
     pub notifications_enabled: bool,
     #[serde(default)]
     pub countdown_display: CountdownDisplay,
+    #[serde(default)]
+    pub calendar_interval_value: Option<i64>,
+    #[serde(default)]
+    pub calendar_interval_unit: Option<CalendarIntervalUnit>,
+    #[serde(default)]
+    pub calendar_anchor_date: Option<String>,
+    #[serde(default)]
+    pub reminder_lead_days: Option<i64>,
+}
+
+impl MaintenanceRule {
+    pub fn has_calendar_schedule(&self) -> bool {
+        self.calendar_interval_value.is_some()
+            && self.calendar_interval_unit.is_some()
+            && self.calendar_anchor_date.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -441,6 +500,14 @@ pub struct NewMaintenanceRule {
     pub notifications_enabled: bool,
     #[serde(default)]
     pub countdown_display: CountdownDisplay,
+    #[serde(default)]
+    pub calendar_interval_value: Option<i64>,
+    #[serde(default)]
+    pub calendar_interval_unit: Option<CalendarIntervalUnit>,
+    #[serde(default)]
+    pub calendar_anchor_date: Option<String>,
+    #[serde(default)]
+    pub reminder_lead_days: Option<i64>,
 }
 
 impl NewMaintenanceRule {
@@ -451,6 +518,10 @@ impl NewMaintenanceRule {
             self.interval_days,
             self.last_completed_date.as_deref(),
             self.last_completed_odometer,
+            self.calendar_interval_value,
+            self.calendar_interval_unit,
+            self.calendar_anchor_date.as_deref(),
+            self.reminder_lead_days,
         )
     }
 }
@@ -467,6 +538,14 @@ pub struct UpdateMaintenanceRule {
     pub notifications_enabled: bool,
     #[serde(default)]
     pub countdown_display: CountdownDisplay,
+    #[serde(default)]
+    pub calendar_interval_value: Option<i64>,
+    #[serde(default)]
+    pub calendar_interval_unit: Option<CalendarIntervalUnit>,
+    #[serde(default)]
+    pub calendar_anchor_date: Option<String>,
+    #[serde(default)]
+    pub reminder_lead_days: Option<i64>,
 }
 
 impl UpdateMaintenanceRule {
@@ -477,22 +556,60 @@ impl UpdateMaintenanceRule {
             self.interval_days,
             self.last_completed_date.as_deref(),
             self.last_completed_odometer,
+            self.calendar_interval_value,
+            self.calendar_interval_unit,
+            self.calendar_anchor_date.as_deref(),
+            self.reminder_lead_days,
         )
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_maintenance_rule_fields(
     name: &str,
     interval_odometer: Option<i64>,
     interval_days: Option<i64>,
     last_completed_date: Option<&str>,
     last_completed_odometer: Option<i64>,
+    calendar_interval_value: Option<i64>,
+    calendar_interval_unit: Option<CalendarIntervalUnit>,
+    calendar_anchor_date: Option<&str>,
+    reminder_lead_days: Option<i64>,
 ) -> Result<()> {
     validate_non_empty("name", name)?;
-    if interval_odometer.is_none() && interval_days.is_none() {
+    let has_calendar_schedule = match (
+        calendar_interval_value,
+        calendar_interval_unit,
+        calendar_anchor_date,
+    ) {
+        (None, None, None) => false,
+        (Some(val), Some(_unit), Some(anchor)) => {
+            validate_positive("calendar_interval_value", val)?;
+            validate_iso_date(anchor)?;
+            true
+        }
+        _ => {
+            return Err(OpenDiffError::Validation {
+                field: "calendar_anchor_date",
+                message: "calendar_interval_value, calendar_interval_unit, and calendar_anchor_date must all be set together".to_owned(),
+            });
+        }
+    };
+
+    if interval_days.is_some() && has_calendar_schedule {
+        return Err(OpenDiffError::Validation {
+            field: "calendar_interval_value",
+            message: "cannot combine rolling interval_days with a calendar recurrence schedule"
+                .to_owned(),
+        });
+    }
+
+    if interval_odometer.is_none() && interval_days.is_none() && !has_calendar_schedule {
         return Err(OpenDiffError::Validation {
             field: "interval_odometer",
-            message: "at least one of interval_odometer or interval_days must be set".to_owned(),
+            message:
+                "at least one of interval_odometer, interval_days, or calendar schedule must be set"
+                    .to_owned(),
         });
     }
     if let Some(odom) = interval_odometer {
@@ -506,6 +623,14 @@ fn validate_maintenance_rule_fields(
     }
     if let Some(last_odom) = last_completed_odometer {
         validate_non_negative("last_completed_odometer", last_odom)?;
+    }
+    if let Some(lead_days) = reminder_lead_days
+        && !ALLOWED_REMINDER_LEAD_DAYS.contains(&lead_days)
+    {
+        return Err(OpenDiffError::Validation {
+            field: "reminder_lead_days",
+            message: "must be one of 0, 1, 3, 7, 14, or 30".to_owned(),
+        });
     }
     Ok(())
 }
@@ -1099,6 +1224,10 @@ mod tests {
             notes: None,
             notifications_enabled: true,
             countdown_display: CountdownDisplay::Both,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         };
         assert!(matches!(
             missing_interval.validate(),
@@ -1118,6 +1247,10 @@ mod tests {
             notes: None,
             notifications_enabled: true,
             countdown_display: CountdownDisplay::Days,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         };
         assert!(matches!(
             zero_days.validate(),
@@ -1137,6 +1270,10 @@ mod tests {
             notes: None,
             notifications_enabled: false,
             countdown_display: CountdownDisplay::Miles,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         };
         assert!(matches!(
             neg_interval_odom.validate(),
@@ -1155,6 +1292,10 @@ mod tests {
             notes: None,
             notifications_enabled: true,
             countdown_display: CountdownDisplay::Both,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         };
         assert!(matches!(
             neg_last_odom.validate(),
@@ -1173,6 +1314,10 @@ mod tests {
             notes: None,
             notifications_enabled: false,
             countdown_display: CountdownDisplay::Both,
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         };
         assert!(matches!(
             bad_last_date.validate(),
@@ -1362,5 +1507,61 @@ mod tests {
                 value: -500
             })
         ));
+    }
+
+    #[test]
+    fn maintenance_rule_calendar_and_lead_days_validation() {
+        let valid_calendar = NewMaintenanceRule {
+            vehicle_id: 1,
+            name: "Annual State Inspection".to_owned(),
+            interval_odometer: None,
+            interval_days: None,
+            last_completed_date: None,
+            last_completed_odometer: None,
+            notes: None,
+            notifications_enabled: true,
+            countdown_display: CountdownDisplay::Days,
+            calendar_interval_value: Some(1),
+            calendar_interval_unit: Some(CalendarIntervalUnit::Years),
+            calendar_anchor_date: Some("2027-01-01".to_owned()),
+            reminder_lead_days: Some(30),
+        };
+        assert!(valid_calendar.validate().is_ok());
+
+        let mut partial_calendar = valid_calendar.clone();
+        partial_calendar.calendar_anchor_date = None;
+        assert!(matches!(
+            partial_calendar.validate(),
+            Err(OpenDiffError::Validation {
+                field: "calendar_anchor_date",
+                ..
+            })
+        ));
+
+        let mut conflicting_rolling_and_calendar = valid_calendar.clone();
+        conflicting_rolling_and_calendar.interval_days = Some(365);
+        assert!(matches!(
+            conflicting_rolling_and_calendar.validate(),
+            Err(OpenDiffError::Validation {
+                field: "calendar_interval_value",
+                ..
+            })
+        ));
+
+        let mut bad_lead = valid_calendar.clone();
+        bad_lead.reminder_lead_days = Some(5);
+        assert!(matches!(
+            bad_lead.validate(),
+            Err(OpenDiffError::Validation {
+                field: "reminder_lead_days",
+                ..
+            })
+        ));
+
+        for allowed in ALLOWED_REMINDER_LEAD_DAYS {
+            let mut ok = valid_calendar.clone();
+            ok.reminder_lead_days = Some(allowed);
+            assert!(ok.validate().is_ok());
+        }
     }
 }

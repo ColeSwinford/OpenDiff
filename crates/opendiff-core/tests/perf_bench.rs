@@ -105,6 +105,10 @@ fn build_heavy_seed_bundle() -> VehicleExportBundle {
                 1 => CountdownDisplay::Miles,
                 _ => CountdownDisplay::Days,
             },
+            calendar_interval_value: None,
+            calendar_interval_unit: None,
+            calendar_anchor_date: None,
+            reminder_lead_days: None,
         })
         .collect();
 

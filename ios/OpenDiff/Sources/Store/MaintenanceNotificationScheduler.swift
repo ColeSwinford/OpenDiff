@@ -107,15 +107,31 @@ final class MaintenanceNotificationScheduler: NSObject, UNUserNotificationCenter
                     continue
                 }
 
-                if let dueSoonAt9AM = calendar.date(
-                    byAdding: .day,
-                    value: -Self.dueSoonLeadDays,
-                    to: dueAt9AM
-                ), dueSoonAt9AM > now {
+                let resolvedLeadDays: Int
+                if let clamped = try? effectiveReminderLeadDays(
+                    rule: rule,
+                    defaultLeadDays: Int64(Self.dueSoonLeadDays)
+                ) {
+                    resolvedLeadDays = max(0, Int(clamped))
+                } else {
+                    resolvedLeadDays = max(0, Int(rule.reminderLeadDays ?? Int64(Self.dueSoonLeadDays)))
+                }
+
+                let dueDisplay = Formatting.shortDisplayDate(fromIsoDate: dueDateStr)
+
+                if resolvedLeadDays > 0,
+                   let dueSoonAt9AM = calendar.date(
+                       byAdding: .day,
+                       value: -resolvedLeadDays,
+                       to: dueAt9AM
+                   ), dueSoonAt9AM > now {
+                    let dueSoonBody = resolvedLeadDays == 1
+                        ? "Due tomorrow (\(dueDisplay))."
+                        : "Due soon on \(dueDisplay)."
                     let request = Self.makeCalendarRequest(
                         identifier: Self.dateIdentifier(ruleId: rule.id, kind: "due_soon"),
                         title: "\(vehicleTitle): \(rule.name)",
-                        body: "Due soon on \(dueDateStr).",
+                        body: dueSoonBody,
                         fireDate: dueSoonAt9AM,
                         calendar: calendar,
                         userInfo: [
@@ -131,7 +147,7 @@ final class MaintenanceNotificationScheduler: NSObject, UNUserNotificationCenter
                     let request = Self.makeCalendarRequest(
                         identifier: Self.dateIdentifier(ruleId: rule.id, kind: "due"),
                         title: "\(vehicleTitle): \(rule.name)",
-                        body: "Scheduled maintenance is due today (\(dueDateStr)).",
+                        body: "Scheduled maintenance is due today (\(dueDisplay)).",
                         fireDate: dueAt9AM,
                         calendar: calendar,
                         userInfo: [
